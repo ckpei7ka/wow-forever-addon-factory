@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: {{ADDON_TITLE}}
+## Notes: {{DESCRIPTION}}
+## Author: {{AUTHOR}}
+## Version: {{VERSION}}
+## SavedVariables: {{PREFIX}}_DB
+{{CURSEFORGE_LINE}}
+{{WAGO_LINE}}
+## X-Website: {{GITHUB_REPO_URL}}
+
+Core.lua
+Util.lua
+Config.lua

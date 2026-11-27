@@ -1,0 +1,12 @@
+* text=auto eol=lf
+
+*.lua text
+*.toc text
+*.xml text
+*.md text
+*.mjs text
+*.json text
+*.yml text
+*.yaml text
+*.png binary
+*.zip binary

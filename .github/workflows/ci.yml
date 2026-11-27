@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: MCP server smoke (tools/list)
+        run: |
+          node mcp-server/server.mjs < test/mcp-smoke.jsonl > mcp-smoke.out 2> mcp-smoke.err
+          node -e "
+            const fs = require('fs');
+            const lines = fs.readFileSync('mcp-smoke.out', 'utf8').trim().split(/\n+/).filter(Boolean);
+            const replies = lines.map((line) => JSON.parse(line));
+            const list = replies.find((reply) => reply.id === 2);
+            if (!list || !list.result || !Array.isArray(list.result.tools)) {
+              throw new Error('tools/list reply missing');
+            }
+            if (list.result.tools.length !== 22) {
+              throw new Error('expected 22 tools, got ' + list.result.tools.length);
+            }
+            console.log('MCP server returned ' + list.result.tools.length + ' tools');
+          "

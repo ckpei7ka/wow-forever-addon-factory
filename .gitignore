@@ -1,0 +1,24 @@
+node_modules/
+.npm-cache/
+.venv/
+dist/
+runs/
+.env
+.env.*
+!.env.example
+*.zip
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.release/
+
+# Generated addon projects and their releases (personal / not part of the factory)
+addons/
+vault/
+.tmp/
+
+# Test and local artifacts
+test/*.err
+coverage/
+*.log

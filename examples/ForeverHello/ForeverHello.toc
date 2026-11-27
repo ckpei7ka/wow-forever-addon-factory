@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Forever Hello
+## Notes: A tiny Forever addon that proves the pipeline works and greets the player.
+## Author: YourName
+## Version: 0.2.0
+## SavedVariables: FOREVERHELLO_DB
+
+
+## X-Website: https://github.com/YOUR_GITHUB_NAME/ForeverHello
+
+Core.lua
+Util.lua
+Greeting.lua
+Config.lua

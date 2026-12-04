@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -25,6 +25,104 @@ export function slugify(value) {
 
 export function safeName(value) {
   return String(value).replace(/[^A-Za-z0-9_ -]/g, "").trim();
+}
+
+// Search terms are compared across addon names, GitHub descriptions and prose
+// requirements, so camelCase has to be split ("WritCratePrice" -> writ/crate/
+// price) and plurals folded ("writs" -> "writ"). Generic WoW/addon words are
+// dropped: they match everything and hide the subject of the addon.
+const TOKEN_STOPWORDS = new Set([
+  "wow",
+  "world",
+  "warcraft",
+  "forever",
+  "addon",
+  "addons",
+  "classic",
+  "client",
+  "version",
+  "game",
+  "tool",
+  "tools",
+  "helper",
+  "simple",
+  "plugin",
+  "module",
+  "that",
+  "this",
+  "with",
+  "from",
+  "your",
+  "their",
+  "will",
+  "can",
+  "all",
+  "new",
+  "need",
+  "make",
+  "based",
+  "using",
+  "into",
+  "only",
+  "also",
+  "plus",
+  "the",
+  "and",
+  "but",
+  "not",
+]);
+
+export function stemToken(token) {
+  const value = String(token).toLowerCase();
+  if (value.length > 3 && value.endsWith("s") && !value.endsWith("ss") && !value.endsWith("us")) {
+    return value.slice(0, -1);
+  }
+  return value;
+}
+
+export function tokenize(value) {
+  const spaced = String(value ?? "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase();
+  const tokens = [];
+  for (const raw of spaced.split(/[^a-z0-9]+/)) {
+    if (raw.length < 3 || TOKEN_STOPWORDS.has(raw)) continue;
+    const token = stemToken(raw);
+    if (!token || TOKEN_STOPWORDS.has(token) || tokens.includes(token)) continue;
+    tokens.push(token);
+  }
+  return tokens;
+}
+
+export function loadEnv(file = path.join(ROOT, ".env")) {
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  const loaded = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const match = trimmed.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!match) continue;
+    const [, name, rawValue] = match;
+    // A real environment variable always wins over the file: CI and DSH pass
+    // secrets through the environment, and a stale checkout must not shadow it.
+    if (process.env[name] !== undefined) continue;
+    let value = rawValue.trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    } else {
+      value = value.replace(/\s+#.*$/, "");
+    }
+    process.env[name] = value;
+    loaded.push(name);
+  }
+  return loaded;
 }
 
 export async function ensureDir(dir) {

@@ -110,7 +110,8 @@ test("matrix renders one row per role", () => {
 
 test("MCP exposes routing as a tool and resolves roles on demand", async () => {
   const { TOOLS, handle } = await import("../mcp-server/server.mjs");
-  assert.equal(TOOLS.length, 22);
+  assert.equal(TOOLS.length, 23);
+  assert.ok(TOOLS.find((entry) => entry.name === "waf_check_duplicate"), "duplicate preflight is registered");
   const tool = TOOLS.find((entry) => entry.name === "waf_agent_route");
   assert.ok(tool, "waf_agent_route is registered");
   assert.deepEqual(tool.inputSchema.required ?? [], []);

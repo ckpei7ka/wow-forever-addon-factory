@@ -5,12 +5,14 @@ import path from "node:path";
 import test from "node:test";
 import { unzipSync } from "fflate";
 import { decide, normalizeRequirement } from "../core/analyze.mjs";
-import { lintLuaFile, validateXmlText } from "../core/lua.mjs";
+import { fallbackAudit } from "../core/audit.mjs";
+import { lintLuaDir, lintLuaFile, validateXmlText } from "../core/lua.mjs";
 import { ERROR_CATALOG, checkVaultLinks, searchKnowledge, writeDocumentation } from "../core/knowledge.mjs";
 import { packageAddon } from "../core/package.mjs";
-import { mergeCandidates } from "../core/research.mjs";
+import { mergeCandidates, assessDuplicateRisk, buildResearchQueries } from "../core/research.mjs";
 import { parseAddonDir, parseTocText } from "../core/toc.mjs";
-import { bumpSemver, compareSemver, prependChangelog, setVersionInTocs } from "../core/version.mjs";
+import { bumpSemver, compareSemver, prependChangelog, resolveReleaseVersion, setVersionInTocs } from "../core/version.mjs";
+import { loadEnv, tokenize } from "../core/util.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DEMO = path.join(ROOT, "examples", "ForeverHello");
@@ -77,6 +79,26 @@ test("semver bumping handles stable and prerelease versions", () => {
   assert.ok(compareSemver("1.2.4", "1.2.3") > 0);
 });
 
+test("developer scripts under tools/ are not linted as addon code", async () => {
+  const dir = await tempDir("waf-lint-tools-");
+  await fs.mkdir(path.join(dir, "tools"), { recursive: true });
+  await fs.writeFile(dir ? path.join(dir, "tools", "smoke.lua") : "", "os.exit(0)\n", "utf8");
+  const clean = await lintLuaDir(dir);
+  assert.equal(clean.ok, true, clean.errors.map((e) => e.code).join(", "));
+  await fs.writeFile(path.join(dir, "Core.lua"), "os.exit(0)\n", "utf8");
+  const dirty = await lintLuaDir(dir);
+  assert.equal(dirty.ok, false);
+  assert.match(dirty.errors.map((e) => e.code).join(","), /LUA_OS_LIB/);
+});
+
+test("an explicit release version may repeat the TOC but never move backwards", () => {
+  assert.equal(resolveReleaseVersion("1.2.0", { set: "1.2.0" }), "1.2.0");
+  assert.equal(resolveReleaseVersion("1.2.0", { bump: "minor" }), "1.3.0");
+  assert.equal(resolveReleaseVersion("1.2.0", { bump: "patch" }), "1.2.1");
+  assert.throws(() => resolveReleaseVersion("1.2.0", { set: "1.1.9" }), /must be greater than/);
+  assert.equal(resolveReleaseVersion("1.2.0", { set: "1.1.9", allowDowngrade: true }), "1.1.9");
+});
+
 test("version helpers update TOC and changelog", async () => {
   const dir = await tempDir();
   await fs.writeFile(path.join(dir, "Addon.toc"), "## Interface: 16001\n## Title: Addon\n## Version: 1.0.0\n");
@@ -91,6 +113,18 @@ test("version helpers update TOC and changelog", async () => {
   assert.match(text, /Added a thing/);
   const second = await prependChangelog(dir, "1.1.0", "- Duplicate");
   assert.equal(second.changed, false);
+});
+
+test("version helpers treat an already current TOC as up to date", async () => {
+  const dir = await tempDir();
+  await fs.writeFile(path.join(dir, "Addon.toc"), "## Interface: 16001\n## Title: Addon\n## Version: 1.1.0\n");
+  const current = await setVersionInTocs(dir, "1.1.0");
+  assert.deepEqual(current.changed, []);
+  assert.equal(current.alreadyCurrent, true);
+
+  const bare = await tempDir();
+  await fs.writeFile(path.join(bare, "Addon.toc"), "## Interface: 16001\n## Title: Addon\n");
+  await assert.rejects(() => setVersionInTocs(bare, "1.2.0"), /No TOC with a ## Version directive/);
 });
 
 test("Lua linter catches 5.1 hazards but ignores color codes", async () => {
@@ -378,4 +412,130 @@ test("error catalog explains every gate in the pipeline", async () => {
   assert.ok(gates.size >= 30, `found ${gates.size} gates`);
   const missing = [...gates].filter((key) => !ERROR_CATALOG[key]);
   assert.deepEqual(missing, [], `gates without an ERROR_CATALOG explanation: ${missing.join(", ")}`);
+});
+
+test("fallback audit only warns about an unguarded realm lookup", async () => {
+  const guarded = await tempDir();
+  await fs.writeFile(
+    path.join(guarded, "Core.lua"),
+    'local realm = GetRealmName()\nif not realm or realm == "" then realm = "Forever" end\n',
+  );
+  await fs.writeFile(
+    path.join(guarded, "Demo.toc"),
+    "## Interface: 16001\n## Title: Demo\n## Version: 1.0.0\nCore.lua\n",
+  );
+  const guardedResult = await fallbackAudit(guarded);
+  assert.ok(
+    !guardedResult.warnings.some((warning) => warning.id === "REALM_ID_BLANK"),
+    "a code path with a literal realm fallback is not flagged",
+  );
+
+  const bare = await tempDir();
+  await fs.writeFile(path.join(bare, "Core.lua"), "local realm = GetRealmName()\n");
+  await fs.writeFile(
+    path.join(bare, "Demo.toc"),
+    "## Interface: 16001\n## Title: Demo\n## Version: 1.0.0\nCore.lua\n",
+  );
+  const bareResult = await fallbackAudit(bare);
+  assert.ok(
+    bareResult.warnings.some((warning) => warning.id === "REALM_ID_BLANK"),
+    "an unguarded realm lookup is flagged",
+  );
+});
+
+test("tokenize splits camelCase addon names into searchable words", () => {
+  assert.deepEqual(tokenize("WritCrateProfit"), ["writ", "crate", "profit"]);
+  const foreverTokens = tokenize("ForeverWritsAndCrates");
+  assert.ok(foreverTokens.includes("writ") && foreverTokens.includes("crate"));
+  assert.ok(!foreverTokens.includes("and"), "filler words are dropped");
+});
+
+test("research builds short queries from the name and must-have terms", () => {
+  const built = buildResearchQueries({
+    name: "WritCrateProfit",
+    description: "Tracks writ and crate fill prices",
+    mustHave: ["show Craftsman's Writ price", "bundle Waylaid Crates"],
+    niceToHave: [],
+  });
+  assert.deepEqual(built.nameTerms, ["writ", "crate", "profit"]);
+  assert.ok(built.queries.length >= 3, "several short queries are generated");
+  assert.ok(
+    built.queries.every((query) => query.split(" ").length <= 4),
+    "no query is a long prose sentence",
+  );
+  assert.ok(
+    built.queries.some((query) => query.includes("writ") && query.includes("crate")),
+    "the name words are searched together",
+  );
+  assert.ok(built.terms.includes("craftsman") || built.terms.includes("price"), "must-have terms contribute");
+});
+
+test("duplicate risk flags an existing similar Forever addon and ignores unrelated ones", () => {
+  const requirement = {
+    name: "Writ & Crate Profit",
+    description: "Tracks Craftsman Writ and Waylaid Crate fill prices",
+    mustHave: ["show Craftsman's Writ price", "bundle Waylaid Crates"],
+    niceToHave: [],
+  };
+  const similar = assessDuplicateRisk(
+    [
+      {
+        name: "ForeverWritsAndCrates",
+        url: "https://github.com/KBSWoWForeverAddons/ForeverWritsAndCrates",
+        description: "writ crate bundle",
+        supportsForever: true,
+        keywords: [],
+      },
+    ],
+    requirement,
+  );
+  assert.equal(similar.risk, "high");
+  assert.equal(similar.stopRecommended, true);
+  assert.equal(similar.closest[0].url, "https://github.com/KBSWoWForeverAddons/ForeverWritsAndCrates");
+
+  const exact = assessDuplicateRisk(
+    [{ name: "Writ & Crate Profit", supportsForever: true, description: "writ crate", keywords: [] }],
+    requirement,
+  );
+  assert.equal(exact.risk, "high");
+
+  const unrelated = assessDuplicateRisk(
+    [{ name: "AtlasLoot", supportsForever: true, description: "loot browser", keywords: [] }],
+    requirement,
+  );
+  assert.equal(unrelated.risk, "low");
+  assert.equal(unrelated.stopRecommended, false);
+});
+
+test("force-build without a reason is not a valid override", () => {
+  const requirement = { name: "Writ & Crate Profit", mustHave: ["show Craftsman Writ price"] };
+  const candidates = [
+    { name: "ForeverWritsAndCrates", url: "x", supportsForever: true, description: "writ crate", downloads: 100, keywords: [] },
+  ];
+  const rejected = decide(candidates, requirement, { forceBuild: true });
+  assert.equal(rejected.override.valid, false);
+  assert.match(rejected.rationale.join(" "), /without a reason/i);
+
+  const accepted = decide(candidates, requirement, { forceBuild: true, forceReason: "different pricing model" });
+  assert.equal(accepted.override.valid, true);
+  assert.equal(accepted.decision, "build");
+  assert.match(accepted.nextAction, /different pricing model/);
+});
+
+test("loadEnv fills missing keys but never overrides the real environment", async () => {
+  const dir = await tempDir();
+  const file = path.join(dir, ".env");
+  await fs.writeFile(file, 'WAF_TEST_FROM_FILE="from-file"\nWAF_TEST_EXISTING=from-file\n# comment\n');
+  process.env.WAF_TEST_EXISTING = "from-process";
+  delete process.env.WAF_TEST_FROM_FILE;
+  try {
+    const loaded = loadEnv(file);
+    assert.equal(process.env.WAF_TEST_FROM_FILE, "from-file");
+    assert.equal(process.env.WAF_TEST_EXISTING, "from-process");
+    assert.ok(loaded.includes("WAF_TEST_FROM_FILE"));
+    assert.ok(!loaded.includes("WAF_TEST_EXISTING"), "existing variables are left alone");
+  } finally {
+    delete process.env.WAF_TEST_FROM_FILE;
+    delete process.env.WAF_TEST_EXISTING;
+  }
 });

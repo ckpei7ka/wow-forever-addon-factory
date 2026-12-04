@@ -62,22 +62,47 @@ export function bumpSemver(version, type = "patch") {
   throw new Error(`Unknown bump type "${type}" (use major|minor|patch|prerelease or an explicit version)`);
 }
 
+// Resolves the version a release should carry. An explicit `set` may repeat the
+// version already in the TOC: re-running the release after a late fix must be a
+// no-op, not a failure. It may never move backwards, and a bump always advances.
+export function resolveReleaseVersion(currentVersion, options = {}) {
+  const explicit = options.set === undefined || options.set === null || options.set === "" ? null : String(options.set);
+  const targetVersion = explicit ?? bumpSemver(currentVersion, options.bump ?? "patch");
+  if (!isSemver(targetVersion)) throw new Error(`Target version is not semver: ${targetVersion}`);
+  const comparison = compareSemver(targetVersion, currentVersion);
+  const allowDowngrade = options.allowDowngrade === true;
+  if (comparison < 0 && !allowDowngrade) {
+    throw new Error(`New version ${targetVersion} must be greater than ${currentVersion}`);
+  }
+  if (comparison === 0 && !explicit && !allowDowngrade) {
+    throw new Error(`New version ${targetVersion} must be greater than ${currentVersion}`);
+  }
+  return targetVersion;
+}
+
 export async function setVersionInTocs(dir, version) {
   if (!isSemver(version)) throw new Error(`Refusing to write non-semver version: ${version}`);
   const entries = await fs.readdir(dir, { withFileTypes: true });
+  const directive = /^(##\s*Version\s*:\s*).*$/gim;
   const changed = [];
+  let found = false;
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".toc")) continue;
     const file = path.join(dir, entry.name);
     const text = await fs.readFile(file, "utf8");
-    const updated = text.replace(/^(##\s*Version\s*:\s*).*$/gim, `$1${version}`);
+    if (text.search(directive) === -1) continue;
+    found = true;
+    const updated = text.replace(directive, `$1${version}`);
     if (updated !== text) {
       await fs.writeFile(file, updated, "utf8");
       changed.push(entry.name);
     }
   }
-  if (!changed.length) throw new Error(`No TOC with a ## Version directive in ${dir}`);
-  return { changed, version };
+  // A version that is already written is not an error: the caller may be
+  // re-running the stage after bumping the TOC by hand. Only a directory
+  // without any Version directive is a real problem.
+  if (!found) throw new Error(`No TOC with a ## Version directive in ${dir}`);
+  return { changed, version, alreadyCurrent: changed.length === 0 };
 }
 
 export async function readPackageJsonVersion(dir) {

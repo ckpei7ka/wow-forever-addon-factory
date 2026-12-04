@@ -199,12 +199,15 @@ export async function fallbackAudit(dir) {
     });
   }
   if (/\bGetRealmID\s*\(|\bGetRealmName\s*\(/.test(source)) {
-    warnings.push({
-      id: "REALM_ID_BLANK",
-      severity: "low",
-      problem: "GetRealmID/GetRealmName can return blank on Forever; provide a fallback key",
-      file: null,
-    });
+    const realmFallback = /realm\s*==\s*""|realm\s*=\s*"Forever"/.test(source);
+    if (!realmFallback) {
+      warnings.push({
+        id: "REALM_ID_BLANK",
+        severity: "low",
+        problem: "GetRealmID/GetRealmName can return blank on Forever; provide a fallback key",
+        file: null,
+      });
+    }
   }
   return {
     ok: errors.length === 0,

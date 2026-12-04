@@ -67,7 +67,9 @@ export async function lintLuaFile(file) {
 }
 
 export async function lintLuaDir(dir) {
-  const files = (await walk(dir, { ignore: [".git/**", "Libs/**", "libs/**", "**/*.min.lua"] }))
+  // tools/ holds developer scripts (smoke harness, generators) that never ship
+  // in the addon zip and may legitimately use host-only APIs such as os.exit.
+  const files = (await walk(dir, { ignore: [".git/**", "Libs/**", "libs/**", "tools/**", "**/*.min.lua"] }))
     .filter((entry) => entry.name.toLowerCase().endsWith(".lua"))
     .sort((a, b) => a.rel.localeCompare(b.rel));
   const results = [];

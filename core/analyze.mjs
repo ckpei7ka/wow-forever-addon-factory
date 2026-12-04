@@ -1,4 +1,4 @@
-import { nowIso } from "./util.mjs";
+import { nowIso, tokenize } from "./util.mjs";
 
 const PERMISSIVE_LICENSES = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "Unlicense"]);
 
@@ -18,22 +18,23 @@ export function normalizeRequirement(input) {
   };
 }
 
-function tokens(value) {
-  return String(value)
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length > 2);
-}
-
 function phraseCoverage(phrase, text) {
   const needle = String(phrase).toLowerCase().trim();
   if (!needle) return 1;
   const haystack = String(text).toLowerCase();
   if (haystack.includes(needle)) return 1;
-  const words = tokens(needle);
+  const words = tokenize(needle);
   if (!words.length) return 0;
-  const hits = words.filter((word) => haystack.includes(word)).length;
+  const haystackTokens = new Set(tokenize(haystack));
+  const hits = words.filter((word) => haystackTokens.has(word)).length;
   return hits / words.length;
+}
+
+function nameCoverage(requirementName, candidateName) {
+  const required = tokenize(requirementName);
+  if (!required.length) return 0;
+  const actual = new Set(tokenize(candidateName));
+  return required.filter((term) => actual.has(term)).length / required.length;
 }
 
 export function analyzeCandidate(candidate, requirement) {
@@ -83,6 +84,7 @@ export function analyzeCandidate(candidate, requirement) {
     licenseRisk,
     mustHave,
     niceToHave,
+    nameScore: Number(nameCoverage(requirement.name, candidate.name).toFixed(2)),
     mustScore: Number(mustScore.toFixed(2)),
     niceScore: Number(niceScore.toFixed(2)),
     blockers,
@@ -104,14 +106,26 @@ export function decide(candidates, requirementInput, options = {}) {
     analyzed.find((item) => item.decision === "extend") ??
     analyzed.find((item) => item.decision === "fork") ??
     null;
-  const primary = options.forceBuild ? null : best;
+  const forceRequested = Boolean(options.forceBuild);
+  const forceReason = String(options.forceReason ?? "").trim();
+  const override = forceRequested
+    ? { requested: true, reason: forceReason || null, valid: forceReason.length > 0, at: nowIso() }
+    : null;
+  // An invalid override must not silently become "build": keep the honest
+  // research decision and let the stage gate stop with a reason.
+  const primary = override?.valid ? null : best;
   const coverage = primary?.mustScore ?? 0;
   const globalDecision = primary ? primary.decision : "build";
+  const duplicateRisk = options.duplicateRisk ?? "low";
 
   const rationale = [];
-  if (options.forceBuild) {
+  if (forceRequested && !override.valid) {
     rationale.push(
-      `Build-from-scratch was chosen explicitly by the operator despite the research result (closest: ${best?.name ?? "none"}).`,
+      `Force-build was requested without a reason. The pipeline stays stopped until --reason explains why ${best?.name ?? "no candidate"} cannot be used, forked or extended.`,
+    );
+  } else if (forceRequested) {
+    rationale.push(
+      `Build-from-scratch was chosen explicitly by the operator despite the research result (closest: ${best?.name ?? "none"}). Reason: ${forceReason}.`,
     );
   } else if (!analyzed.length) {
     rationale.push("Research found no comparable addon; a new addon is justified.");
@@ -151,9 +165,15 @@ export function decide(candidates, requirementInput, options = {}) {
     candidates: analyzed,
     rationale,
     risks,
+    duplicateRisk,
+    blocked: globalDecision !== "build",
+    stopRecommended: globalDecision !== "build" || (duplicateRisk === "high" && !override?.valid),
+    override,
     nextAction:
       globalDecision === "build"
-        ? "Proceed to develop a new addon; record why existing addons were rejected."
+        ? override?.valid
+          ? `Proceed to develop a new addon. The override reason is recorded: ${forceReason}.`
+          : "Proceed to develop a new addon; record why existing addons were rejected."
         : globalDecision === "adopt"
           ? "Install and configure the existing addon; do not write code. Record the decision and move to verification."
           : "Open an issue/PR upstream or fork; keep the original license and attribution.",

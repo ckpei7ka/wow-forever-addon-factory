@@ -13,7 +13,8 @@ import { lintLuaDir, validateXmlDir } from "../core/lua.mjs";
 import { packageAddon } from "../core/package.mjs";
 import { finishStage, listRuns, loadRun, newRun, saveRun, STAGE_META, STAGES, summary } from "../core/run.mjs";
 import { parseAddonDir } from "../core/toc.mjs";
-import { ROOT, slugify } from "../core/util.mjs";
+import { researchExistingAddons } from "../core/research.mjs";
+import { ROOT, loadEnv, slugify } from "../core/util.mjs";
 import { bumpSemver, prependChangelog, setVersionInTocs } from "../core/version.mjs";
 import { runStage } from "../pipeline/stages.mjs";
 
@@ -77,19 +78,40 @@ export const TOOLS = [
       type: "object",
       properties: {
         id: { type: "string" },
-        query: { type: "string", description: "Override the search query" },
+        query: { type: "string", description: "Override the generated search queries with one query" },
         allowEmpty: { type: "boolean", description: "Do not fail when no candidate is found (record a genuine gap)" },
+        allowPartial: { type: "boolean", description: "Allow research to pass when CurseForge search is unavailable (coverage is reported as partial, not as proof of uniqueness)" },
       },
       required: ["id"],
       additionalProperties: false,
     },
   },
   {
-    name: "waf_analyze",
-    description: "Analysis stage: score the researched candidates against the feature spec and decide adopt / extend / fork / build. Writes analysis.json with rationale and risks.",
+    name: "waf_check_duplicate",
+    description: "Preflight duplicate check without creating a run: search CurseForge, GitHub and Forever directories for an addon with this name/description and report duplicateRisk (high/medium/low), coverage, the closest existing addons and a recommendation. Call this before waf_init_run; stop if risk is high, and treat partial coverage as inconclusive rather than as proof of uniqueness.",
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" } },
+      properties: {
+        name: { type: "string", description: "Proposed addon name" },
+        description: { type: "string", description: "What the addon does (one or two sentences)" },
+        mustHave: { type: "array", items: { type: "string" }, description: "Required features, used for relevance scoring" },
+        query: { type: "string", description: "Override the generated search queries" },
+        maxPages: { type: "number", description: "Azeroth.wiki directory pages to scan (default 6)" },
+      },
+      required: ["name"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "waf_analyze",
+    description: "Analysis stage: score the researched candidates against the feature spec and decide adopt / extend / fork / build. Blocks the pipeline (status blocked) when an existing addon covers the idea. Writes analysis.json with rationale and risks.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        forceBuild: { type: "boolean", description: "Force a build decision; requires reason" },
+        reason: { type: "string", description: "Why a new addon is justified despite existing ones (required with forceBuild)" },
+      },
       required: ["id"],
       additionalProperties: false,
     },
@@ -423,7 +445,7 @@ export async function handle(name, args = {}) {
     const next = asString(args.set, args.set ? String(args.set) : bumpSemver(current, args.bump ?? "patch"));
     const toc = await setVersionInTocs(target, next);
     const changelog = await prependChangelog(target, next, args.notes ?? "");
-    return { ok: toc.changed.length > 0, from: current, to: next, tocFiles: toc.changed, changelog: changelog.file };
+    return { ok: toc.changed.length > 0 || toc.alreadyCurrent === true, from: current, to: next, tocFiles: toc.changed, changelog: changelog.file };
   }
   if (name === "waf_version_stage") {
     return runStage(args.id, "version", { bump: args.bump, set: args.set, tag: args.tag, notes: args.notes });
@@ -470,8 +492,57 @@ export async function handle(name, args = {}) {
     const results = await searchKnowledge(args.query, { limit: args.limit, vaultDir: args.vault });
     return { query: args.query, results };
   }
-  if (name === "waf_research") return runStage(args.id, "research", { query: args.query, "allow-empty": Boolean(args.allowEmpty) });
-  if (name === "waf_analyze") return runStage(args.id, "analysis", {});
+  if (name === "waf_research") {
+    return runStage(args.id, "research", {
+      query: args.query,
+      "allow-empty": Boolean(args.allowEmpty),
+      "allow-partial": Boolean(args.allowPartial),
+    });
+  }
+  if (name === "waf_check_duplicate") {
+    const requirement = {
+      name: args.name,
+      description: args.description ?? "",
+      mustHave: Array.isArray(args.mustHave) ? args.mustHave : [],
+    };
+    const research = await researchExistingAddons(requirement, {
+      query: args.query,
+      maxPages: Number(args.maxPages ?? 6),
+    });
+    return {
+      name: args.name,
+      duplicateRisk: research.duplicateRisk,
+      stopRecommended: research.stopRecommended,
+      coverage: research.coverage,
+      terms: research.terms,
+      queries: research.queries,
+      closest: research.closest,
+      top: research.candidates.slice(0, 5).map((item) => ({
+        name: item.name,
+        url: item.url,
+        source: item.source,
+        supportsForever: item.supportsForever,
+        score: item.score,
+        risk: item.relevance?.risk ?? "low",
+      })),
+      recommendation: research.stopRecommended
+        ? `STOP: ${research.closest?.[0]?.name ?? "an existing addon"} looks like this idea. Use it, open a PR, or fork it instead of building a duplicate.`
+        : research.coverage === "partial"
+          ? `No close match found in the covered sources, but these sources were unavailable: ${research.sources
+              .filter((source) => !source.ok)
+              .map((source) => source.source)
+              .filter((value, index, all) => all.indexOf(value) === index)
+              .join(", ")}. This is not proof of uniqueness: check them manually before building.`
+          : "No close match found. Building looks justified.",
+      sources: research.sources,
+    };
+  }
+  if (name === "waf_analyze") {
+    return runStage(args.id, "analysis", {
+      build: Boolean(args.forceBuild),
+      reason: args.reason,
+    });
+  }
   if (name === "waf_develop") {
     return runStage(args.id, "develop", {
       source: args.source,
@@ -494,6 +565,7 @@ export async function handle(name, args = {}) {
 }
 
 async function main() {
+  loadEnv();
   const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {

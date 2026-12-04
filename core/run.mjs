@@ -146,7 +146,13 @@ export async function finishStage(idOrSlug, stage, options = {}) {
   if (status === "passed" || status === "skipped") {
     const index = STAGES.indexOf(stage);
     if (index === STAGES.length - 1) {
-      run.status = "done";
+      // The last stage may pass (document) while an earlier one is blocked or
+      // failed. Never let that overwrite a stopped pipeline with "done".
+      const incomplete = STAGES.some((item) => {
+        const itemStatus = run.stages[item]?.status;
+        return itemStatus !== "passed" && itemStatus !== "skipped";
+      });
+      run.status = incomplete ? "blocked" : "done";
     }
   }
   if (status === "failed" || status === "blocked") run.status = "blocked";

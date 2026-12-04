@@ -9,7 +9,7 @@ import { createRelease, createTag, publishRepo, verifyRepo } from "../core/githu
 import { lintLuaDir, validateXmlDir } from "../core/lua.mjs";
 import { packageAddon, readPkgmeta } from "../core/package.mjs";
 import { writeDocumentation } from "../core/knowledge.mjs";
-import { researchExistingAddons } from "../core/research.mjs";
+import { researchExistingAddons, assessDuplicateRisk } from "../core/research.mjs";
 import { addEvent, finishStage, gate, loadRun, saveRun, startStage, writeArtifact } from "../core/run.mjs";
 import { scaffoldAddon } from "../core/scaffold.mjs";
 import { isSemver, parseAddonDir, parseTocText } from "../core/toc.mjs";
@@ -19,6 +19,7 @@ import {
   compareSemver,
   generateChangelogFromGit,
   prependChangelog,
+  resolveReleaseVersion,
   setVersionInTocs,
 } from "../core/version.mjs";
 import { boolFlag, listFlag } from "./args.mjs";
@@ -48,19 +49,20 @@ async function withStage(run, dir, stage, action) {
   try {
     const result = await action(started.run, started.dir);
     const gates = result.gates ?? [];
-    const ok = gates.every((item) => item.ok);
+    const blocked = result.blocked === true;
+    const ok = !blocked && gates.every((item) => item.ok);
     const finished = await finishStage(run.id, stage, {
-      status: ok ? "passed" : "failed",
+      status: blocked ? "blocked" : ok ? "passed" : "failed",
       artifact: result.artifact ? artifactName(stage) : undefined,
       gates,
-      notes: result.notes ?? "",
+      notes: result.stopReason ?? result.notes ?? "",
     });
     // Some stages (document) generate notes that describe the finished stage
     // itself; rewrite them once finishStage has updated run.json.
     if (typeof result.afterFinish === "function") {
       await result.afterFinish(finished.run, finished.dir);
     }
-    return { ok, result, run: finished.run, dir: finished.dir };
+    return { ok, blocked, result, run: finished.run, dir: finished.dir };
   } catch (error) {
     await finishStage(run.id, stage, { status: "failed", notes: error.message });
     throw error;
@@ -69,29 +71,86 @@ async function withStage(run, dir, stage, action) {
 
 export async function stageResearch(run, dir, flags = {}) {
   return withStage(run, dir, "research", async (current, currentDir) => {
-    const query = flags.query ?? [current.name, ...(current.featureSpec.mustHave ?? [])].join(" ");
+    const requirement = { ...current.featureSpec, name: current.name };
     const allowEmpty = boolFlag(flags["allow-empty"], false);
-    const research = await researchExistingAddons(query, {
+    const allowPartial = boolFlag(flags["allow-partial"], false);
+    const research = await researchExistingAddons(requirement, {
+      query: flags.query,
       includeCurseForge: !boolFlag(flags["no-curseforge"], false),
       includeGitHub: !boolFlag(flags["no-github"], false),
       includeDirectory: !boolFlag(flags["no-directory"], false),
-      maxPages: Number(flags["directory-pages"] ?? 2),
+      maxPages: Number(flags["directory-pages"] ?? 6),
+      allowPartial,
     });
     research.runId = current.id;
     await writeArtifact(currentDir, artifactName("research"), research);
     const candidates = research.candidates.length;
+    const closest = research.closest?.[0] ?? null;
+    const blockedSources = [
+      ...new Set(research.sources.filter((source) => !source.ok).map((source) => source.source)),
+    ];
+    const coverageComplete = research.coverage === "full" || allowPartial;
     const gates = [
       gate("research", "sources_attempted", research.sources.length > 0, `${research.sources.length} sources queried`),
+      gate(
+        "research",
+        "coverage_complete",
+        coverageComplete,
+        research.coverage === "full"
+          ? "all sources reachable"
+          : allowPartial
+            ? `partial coverage accepted (${blockedSources.join(", ") || "unknown source"})`
+            : `partial coverage: ${blockedSources.join(", ") || "unknown source"} unavailable`,
+      ),
       gate("research", "candidates_found", candidates > 0 || allowEmpty, `${candidates} candidates${allowEmpty ? " (empty allowed)" : ""}`),
       gate("research", "forever_classified", research.candidates.some((item) => item.supportsForever) || candidates === 0, "Forever support classified"),
+      gate(
+        "research",
+        "duplicate_screened",
+        true,
+        research.stopRecommended
+          ? `STOP RECOMMENDED: ${closest?.name ?? "similar addon"} (${research.duplicateRisk} risk)`
+          : `${research.duplicateRisk} risk, ${research.closest?.length ?? 0} close candidates`,
+      ),
     ];
+    const notes = [
+      ...(research.stopRecommended
+        ? [
+            `STOP RECOMMENDED: ${closest?.name ?? "a similar addon"} already looks like this idea${closest?.url ? ` (${closest.url})` : ""}. Do not scaffold; run analysis to compare, then use/PR/fork it.`,
+          ]
+        : []),
+      ...research.notes,
+    ];
+    if (!coverageComplete) {
+      const names = blockedSources.join(", ") || "an unknown source";
+      return {
+        artifact: true,
+        blocked: true,
+        gates,
+        notes: notes.join("; "),
+        stopReason:
+          `Research coverage is partial: ${names} could not be searched, so the duplicate check is incomplete. ` +
+          "Fix the source (set CURSEFORGE_API_KEY, rotate GITHUB_TOKEN) or pass --allow-partial to accept an incomplete duplicate check. " +
+          "Do not scaffold a new addon until the duplicate question is answered.",
+      };
+    }
     return {
       artifact: true,
       gates,
-      notes: research.notes.join("; "),
+      notes: notes.join("; "),
       summary: {
-        candidates: candidates,
-        top: research.candidates.slice(0, 5).map((item) => ({ name: item.name, score: item.score, forever: item.supportsForever })),
+        candidates,
+        duplicateRisk: research.duplicateRisk,
+        stopRecommended: research.stopRecommended,
+        coverage: research.coverage,
+        queries: research.queries,
+        closest: research.closest,
+        top: research.candidates.slice(0, 5).map((item) => ({
+          name: item.name,
+          score: item.score,
+          forever: item.supportsForever,
+          risk: item.relevance?.risk ?? "low",
+        })),
         sources: research.sources,
       },
     };
@@ -102,14 +161,53 @@ export async function stageAnalysis(run, dir, flags = {}) {
   return withStage(run, dir, "analysis", async (current, currentDir) => {
     const researchFile = path.join(currentDir, artifactName("research"));
     const research = JSON.parse(await fs.readFile(researchFile, "utf8"));
-    const decision = decide(research.candidates, current.featureSpec, { forceBuild: boolFlag(flags.build, false) });
+    const duplicateRisk =
+      research.duplicateRisk ?? assessDuplicateRisk(research.candidates ?? [], current.featureSpec).risk;
+    const forceBuild = boolFlag(flags.build, false);
+    const forceReason = String(flags.reason ?? "").trim();
+    const decision = decide(research.candidates, current.featureSpec, {
+      forceBuild,
+      forceReason,
+      duplicateRisk,
+    });
     decision.runId = current.id;
     await writeArtifact(currentDir, artifactName("analysis"), decision);
+
+    const overrideValid = Boolean(decision.override?.valid);
+    const closest = decision.primary ?? research.closest?.[0] ?? null;
+    let blocked = false;
+    let stopReason = "";
+    if (forceBuild && !overrideValid) {
+      blocked = true;
+      stopReason =
+        "A --build override needs an explicit --reason. The pipeline will not scaffold over an existing addon without a recorded justification: " +
+        'waf analysis <id> --build --reason "why this must be a new addon"';
+    } else if (decision.decision !== "build") {
+      blocked = true;
+      stopReason =
+        `Existing addon already covers this idea: ${closest?.name ?? "an existing addon"}` +
+        `${closest?.url ? ` (${closest.url})` : ""}. The pipeline is stopped to avoid rebuilding it. ` +
+        "Use it, open a PR/fork it, or rerun analysis with " +
+        '--build --reason "why this must be new".';
+    } else if (duplicateRisk === "high" && !overrideValid) {
+      blocked = true;
+      stopReason =
+        `Research found a likely duplicate: ${closest?.name ?? "a similar addon"}` +
+        `${closest?.url ? ` (${closest.url})` : ""}. The pipeline is stopped before develop. ` +
+        'If this really must be new, rerun with --build --reason "why".';
+    }
+
     const gates = [
       gate("analysis", "research_present", Array.isArray(research.candidates), `${research.candidates.length} candidates analyzed`),
       gate("analysis", "decision", ["adopt", "extend", "fork", "build"].includes(decision.decision), decision.decision),
       gate("analysis", "rationale", decision.rationale.length > 0, decision.rationale[0] ?? ""),
-      gate("analysis", "override_recorded", !boolFlag(flags.build, false) || decision.decision === "build", boolFlag(flags.build, false) ? "operator forced build" : "not requested"),
+      gate("analysis", "no_existing_addon", !blocked, stopReason || `build: ${decision.decision}`),
+      gate(
+        "analysis",
+        "override_recorded",
+        !forceBuild || overrideValid,
+        forceBuild ? decision.override?.reason ?? "reason missing" : "not requested",
+      ),
       gate(
         "analysis",
         "forever_supported",
@@ -125,19 +223,42 @@ export async function stageAnalysis(run, dir, flags = {}) {
       primaryUrl: decision.primary?.url ?? null,
       rationale: decision.rationale,
       nextAction: decision.nextAction,
+      duplicateRisk,
+      override: decision.override,
     };
     addEvent(current, "decision", decision.decision, { primary: decision.primary?.name ?? null });
     await saveRun(current, currentDir);
     return {
       artifact: true,
       gates,
-      summary: { decision: decision.decision, primary: decision.primary?.name ?? null, rationale: decision.rationale },
+      blocked,
+      stopReason,
+      notes: stopReason,
+      summary: {
+        decision: decision.decision,
+        primary: decision.primary?.name ?? null,
+        duplicateRisk,
+        blocked,
+        stopReason,
+        rationale: decision.rationale,
+      },
     };
   });
 }
 
 export async function stageDevelop(run, dir, flags = {}) {
   return withStage(run, dir, "develop", async (current, currentDir) => {
+    const recorded = current.decision;
+    if (recorded?.value && recorded.value !== "build" && !recorded.override?.valid) {
+      return {
+        gates: [],
+        blocked: true,
+        stopReason:
+          `Refusing to scaffold: analysis decision is "${recorded.value}"` +
+          `${recorded.primary ? ` (${recorded.primary})` : ""}. ` +
+          'Use the existing addon or rerun analysis with --build --reason "why this must be new".',
+      };
+    }
     let target = flags.dir ? path.resolve(flags.dir) : addonDirFor(current);
     let scaffold = null;
     const source = flags.source ? path.resolve(flags.source) : null;
@@ -239,13 +360,11 @@ export async function stageVersion(run, dir, flags = {}) {
     const target = flags.dir ? path.resolve(flags.dir) : addonDirFor(current);
     const validation = await parseAddonDir(target, { profile: "forever" });
     const currentVersion = flags.current ?? validation.meta?.version ?? current.addon.version;
-    const targetVersion = flags.set
-      ? String(flags.set)
-      : bumpSemver(currentVersion, flags.bump ?? "patch");
-    if (!isSemver(targetVersion)) throw new Error(`Target version is not semver: ${targetVersion}`);
-    if (compareSemver(targetVersion, currentVersion) <= 0 && !boolFlag(flags.allowDowngrade, false)) {
-      throw new Error(`New version ${targetVersion} must be greater than ${currentVersion}`);
-    }
+    const targetVersion = resolveReleaseVersion(currentVersion, {
+      set: flags.set,
+      bump: flags.bump,
+      allowDowngrade: boolFlag(flags.allowDowngrade, false),
+    });
 
     const tocUpdate = await setVersionInTocs(target, targetVersion);
     let changelogSource = "manual";
@@ -283,7 +402,12 @@ export async function stageVersion(run, dir, flags = {}) {
     await writeArtifact(currentDir, artifactName("version"), payload);
     const gates = [
       gate("version", "semver", isSemver(targetVersion), targetVersion),
-      gate("version", "toc_updated", tocUpdate.changed.length > 0, tocUpdate.changed.join(", ")),
+      gate(
+        "version",
+        "toc_updated",
+        tocUpdate.changed.length > 0 || tocUpdate.alreadyCurrent === true,
+        tocUpdate.changed.length ? tocUpdate.changed.join(", ") : `already at ${targetVersion}`,
+      ),
       gate("version", "changelog", changelog.changed || changelog.reason === "version already present", changelog.changed ? "updated" : changelog.reason ?? "unchanged"),
       gate("version", "tag", tagResult ? tagResult.ok : true, tagResult ? tagResult.error ?? tagResult.tag : "not requested"),
     ];

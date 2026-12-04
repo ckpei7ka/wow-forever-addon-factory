@@ -4,9 +4,10 @@ import path from "node:path";
 import process from "node:process";
 import { auditAddon, findAuditor } from "../core/audit.mjs";
 import { searchKnowledge } from "../core/knowledge.mjs";
+import { researchExistingAddons } from "../core/research.mjs";
 import { FOREVER, FOREVER_RULES } from "../core/forever.mjs";
 import { emptyStages, finishStage, listRuns, loadRun, newRun, nextStage, saveRun, STAGES, summary } from "../core/run.mjs";
-import { exists, ROOT, run, TEMPLATES_DIR } from "../core/util.mjs";
+import { exists, loadEnv, ROOT, run, TEMPLATES_DIR } from "../core/util.mjs";
 import { parseArgs } from "./args.mjs";
 import { runStage } from "./stages.mjs";
 
@@ -42,7 +43,8 @@ function printPlatform() {
 function printGates(result) {
   const gates = result?.result?.gates ?? [];
   for (const item of gates) out(`  ${item.ok ? "PASS" : "FAIL"}  ${item.id}  ${item.detail ?? ""}`);
-  return gates.every((item) => item.ok);
+  if (result?.blocked) out(`  STOP  ${result.result?.stopReason ?? "pipeline stopped"}`);
+  return !result?.blocked && gates.every((item) => item.ok);
 }
 
 async function commandInit(positionals, flags, lists) {
@@ -181,6 +183,12 @@ async function commandRunAll(positionals, flags, lists) {
     }
     const ok = printGates(result);
     if (!ok) {
+      if (result.blocked) {
+        out(`Pipeline stopped (not failed): ${result.result?.stopReason ?? "existing addon found"}`);
+        out("Nothing was scaffolded or overwritten. Resolve the decision, then continue with waf next.");
+        if (stage !== "document") await recordFailure(id, flags);
+        return false;
+      }
       out(`Stage ${stage} failed. Fix the gates, then re-run: waf ${stage} ${id}`);
       if (stage !== "document") await recordFailure(id, flags);
       return false;
@@ -208,7 +216,14 @@ async function commandDoctor() {
   checks.push({ id: "auditor_probe", ok: Boolean(auditor), detail: auditor ? ([auditor.cmd, ...auditor.args].join(" ")) : "fallback audit only" });
   checks.push({ id: "template", ok: await exists(path.join(TEMPLATES_DIR, "addon", "__ADDON_NAME__.toc")), detail: path.join(TEMPLATES_DIR, "addon") });
   checks.push({ id: "github_token", ok: Boolean(process.env.GITHUB_TOKEN), detail: process.env.GITHUB_TOKEN ? "set" : "GITHUB_TOKEN not set (dry-run only)" });
-  checks.push({ id: "curseforge_token", ok: Boolean(process.env.CF_API_TOKEN || process.env.CURSEFORGE_API_KEY), detail: process.env.CF_API_TOKEN || process.env.CURSEFORGE_API_KEY ? "set" : "CF_API_TOKEN not set (dry-run only)" });
+  checks.push({ id: "curseforge_token", ok: Boolean(process.env.CF_API_TOKEN), detail: process.env.CF_API_TOKEN ? "set (upload only)" : "CF_API_TOKEN not set (dry-run only)" });
+  checks.push({
+    id: "curseforge_search_key",
+    ok: Boolean(process.env.CURSEFORGE_API_KEY),
+    detail: process.env.CURSEFORGE_API_KEY
+      ? "set (search enabled)"
+      : "CURSEFORGE_API_KEY not set (research covers GitHub + directory only)",
+  });
   checks.push({ id: "forever_install", ok: Boolean(process.env.WOW_FOREVER_PATH), detail: process.env.WOW_FOREVER_PATH ?? "WOW_FOREVER_PATH not set (optional)" });
   if (process.argv.includes("--json")) json({ checks, platform: FOREVER });
   else {
@@ -217,7 +232,7 @@ async function commandDoctor() {
     out("");
     out("Optional external audit: install addon-auditor (Python) or continue with the built-in fallback audit.");
   }
-  return checks.every((item) => item.ok || ["github_token", "curseforge_token", "forever_install", "addon-auditor", "auditor_probe"].includes(item.id));
+  return checks.every((item) => item.ok || ["github_token", "curseforge_token", "curseforge_search_key", "forever_install", "addon-auditor", "auditor_probe"].includes(item.id));
 }
 
 async function commandAudit(positionals, flags) {
@@ -251,6 +266,51 @@ async function commandKnowledge(positionals, flags) {
   return true;
 }
 
+async function commandCheckDuplicate(flags, lists) {
+  const name = String(flags.name ?? "").trim();
+  if (!name) throw new Error('check-duplicate needs --name "Title"');
+  const requirement = {
+    name,
+    description: String(flags.description ?? ""),
+    mustHave: lists["must-have"] ?? [],
+  };
+  const research = await researchExistingAddons(requirement, {
+    query: flags.query,
+    maxPages: Number(flags["directory-pages"] ?? 6),
+  });
+  const payload = {
+    name,
+    duplicateRisk: research.duplicateRisk,
+    stopRecommended: research.stopRecommended,
+    coverage: research.coverage,
+    terms: research.terms,
+    queries: research.queries,
+    closest: research.closest,
+    top: research.candidates.slice(0, 5).map((item) => ({
+      name: item.name,
+      url: item.url,
+      source: item.source,
+      forever: item.supportsForever,
+      risk: item.relevance?.risk ?? "low",
+    })),
+    sources: research.sources,
+    recommendation: research.stopRecommended
+      ? `STOP: ${research.closest?.[0]?.name ?? "an existing addon"} already looks like this idea. Use it, open a PR, or fork it instead of building a duplicate.`
+      : research.coverage === "partial"
+        ? `No close match in the covered sources, but these sources were unavailable: ${research.sources
+            .filter((source) => !source.ok)
+            .map((source) => source.source)
+            .filter((value, index, all) => all.indexOf(value) === index)
+            .join(", ")}. This is not proof of uniqueness; check them manually before building.`
+        : "No close match found. Building looks justified.",
+  };
+  if (flags.json) return json(payload), !payload.stopRecommended;
+  out(`${name}: duplicateRisk=${payload.duplicateRisk} coverage=${payload.coverage}`);
+  for (const item of payload.top) out(`  ${item.risk.padEnd(6)}  ${item.name}  ${item.url ?? ""}`);
+  out(payload.recommendation);
+  return !payload.stopRecommended;
+}
+
 function usage() {
   out(`waf — World of Warcraft: Forever addon factory
 
@@ -259,8 +319,9 @@ Usage:
   waf list
   waf status [run-id]
   waf next <run-id>
-  waf research <run-id> [--query "..."] [--no-github] [--no-curseforge] [--allow-empty]
-  waf analysis <run-id>
+  waf research <run-id> [--query "..."] [--no-github] [--no-curseforge] [--allow-empty] [--allow-partial]
+  waf analysis <run-id> [--build --reason "why this must be new"]
+  waf check-duplicate --name "Title" [--description "..."] [--must-have "..."] [--query "..."] [--json]
   waf develop <run-id> [--scaffold] [--source <dir>] [--force] [--no-git-init]
   waf test <run-id> [--strict]
   waf version <run-id> [--bump patch|minor|major|prerelease] [--set x.y.z] [--tag] [--notes "..."]
@@ -282,6 +343,7 @@ Deploy is a dry-run unless --live is passed. CurseForge first upload must be man
 }
 
 async function main() {
+  loadEnv();
   const argv = process.argv.slice(2);
   const { positionals, flags, lists } = parseArgs(argv);
   const command = positionals.shift();
@@ -299,6 +361,7 @@ async function main() {
   if (command === "status") return commandStatus(positionals);
   if (command === "next") return commandNext(positionals);
   if (command === "doctor") return commandDoctor();
+  if (command === "check-duplicate") return commandCheckDuplicate(flags, lists);
   if (command === "audit") return commandAudit(positionals, flags);
   if (command === "knowledge") return commandKnowledge(positionals, flags);
   if (command === "mcp") {

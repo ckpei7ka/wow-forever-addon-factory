@@ -120,6 +120,8 @@ test("MCP exposes routing as a tool and resolves roles on demand", async () => {
 
   const route = await handle("waf_agent_route", { role: "tester" });
   assert.equal(route.role, "tester");
+  assert.equal(route.advisory, true);
+  assert.match(route.advisoryNote, /never spawns agents/);
   assert.deepEqual(route.spawnArgs, { provider: "ollama", model: "waf-qwen3-8b", reasoning_effort: "medium" });
 
   const escalated = await handle("waf_agent_route", { role: "tester", escalate: true });
@@ -128,6 +130,7 @@ test("MCP exposes routing as a tool and resolves roles on demand", async () => {
 
   const all = await handle("waf_agent_route", {});
   assert.match(all.matrix, /\| researcher \|/);
+  assert.equal(all.advisory, true);
   assert.equal(all.roles.length, AGENT_ROLES.length);
 
   await assert.rejects(() => handle("waf_agent_route", { role: "intern" }), /unknown agent role "intern"/);

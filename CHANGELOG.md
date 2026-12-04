@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.0 — 2026-12-04
+
+### MCP server
+
+- Resources: `waf://contract` (platform, rules, stages, tool surface), `waf://runs` and the template `waf://runs/{id}`. Unknown URIs are rejected with `InvalidParams`, not answered with an empty payload.
+- Prompts: `research-review`, `analysis-review`, `test-review`, `release-checklist`. Each carries the gate text and, when a `runId` argument is passed, the live `run.json` summary; missing required arguments fail loudly.
+- `waf_agent_route` now returns `advisory: true` and an explicit note: the server never spawns agents, it only resolves a route for DSH or AgentTeams.
+- `docs/mcp-tools.md`, `docs/mcp-contract.json` and every skill's `references/tools.md` now also document resources, resource templates and prompts; `waf docs check` covers them.
+- `test/mcp-protocol.test.mjs` drives the server through an in-memory MCP client (list/read resources, list/get prompts, error paths), so resources and prompts are tested over the protocol, not by importing handler functions.
+
+### Reliability
+
+- `core/lock.mjs`: `run.json` writes are serialized by an exclusive lock file with stale-lock reclaim and a timeout that names the holder; `core/util.mjs` writes through a temp file + rename. Concurrent `startStage`/`finishStage` calls no longer overwrite each other.
+- `core/package.mjs`: entries are sorted and carry a fixed 1980-01-01 DOS timestamp, so rebuilding the same tree yields the same SHA256; `npm test` asserts byte equality of two builds.
+
+### Evals
+
+- `core/evals.mjs` and `waf eval`: `--list`, `check` (schema validation) and `<skill> --responses <file>` scoring of recorded answers against `first_tool` / `must_mention` / `must_not`. No model is called; a missing answer fails the case.
+- All seven `evals/evals.json` suites validate, and a test proves every suite names a registered tool.
+
+### Documentation
+
+- New [docs/mcp-publishing.md](docs/mcp-publishing.md): what is ready, what blocks publishing (`private: true`, no npm auth, no `server.json`), the npm/registry path, the git-install path that works today, and the objective `npm view` check. The npm name was free on 2026-12-04 (`E404`); nothing was published.
+- [docs/agent-roles.md](docs/agent-roles.md) and [docs/model-routing.md](docs/model-routing.md) now state that routing is advisory and describe who actually spawns a role.
+- README documents the reliability guarantees, resources/prompts and `waf eval`, and drops the stale "no scoring harness" limitation.
+
+### Tests
+
+- `npm test` is now 65 tests: lock contention, reproducible packaging, MCP protocol, eval scoring and fixture validation.
+
 ## 0.2.0 — 2026-12-04
 
 ### MCP server

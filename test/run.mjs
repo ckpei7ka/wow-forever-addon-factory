@@ -8,3 +8,6 @@
 import "./core.test.mjs";
 import "./agent-models.test.mjs";
 import "./tooling.test.mjs";
+import "./run-lock.test.mjs";
+import "./mcp-protocol.test.mjs";
+import "./evals.test.mjs";

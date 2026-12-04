@@ -37,6 +37,8 @@ node pipeline/cli.mjs document --all               # пересобрать vaul
 node pipeline/cli.mjs knowledge "<симптом>" [--limit 20] [--json]
 node pipeline/cli.mjs doctor
 node pipeline/cli.mjs skills list|check|install [--force] [--json]
+node pipeline/cli.mjs eval --list|check [--json]
+node pipeline/cli.mjs eval <skill> --responses <file.json>
 node pipeline/cli.mjs docs sync|check [--json]
 npm test
 npm run agents -- matrix        # модели ролей и fallback

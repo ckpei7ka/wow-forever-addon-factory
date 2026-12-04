@@ -30,3 +30,25 @@
 | `waf_run_stage` | Run any stage | нет | нет | Generic stage runner for a run. |
 | `waf_agent_route` | Model routing | да | нет | Model routing for the factory agents: with a role, return that role's provider/model/reasoning_effort to pass to the agent launch (escalate=true picks the cloud fallback); without a role, return the full matrix and every route from config/agent-models.json. |
 | `waf_skills_check` | Check installed skills | да | нет | Compare the skills in this checkout with the skills installed in DSH (default ~/.dsh/skills): report missing, drifted and managed skills. |
+
+## Ресурсы (2)
+
+| URI | Title | Что содержит |
+|---|---|---|
+| `waf://contract` | Factory contract | Platform constants, mandatory rules, the nine pipeline stages and the MCP tool contract as one JSON document. |
+| `waf://runs` | Pipeline runs | Every run with status, current stage and addon version. |
+
+## Шаблоны ресурсов (1)
+
+| Шаблон | Title | Что содержит |
+|---|---|---|
+| `waf://runs/{id}` | One pipeline run | Stage states, failed gates, artifacts and recent events for a single run id. |
+
+## Prompts (4)
+
+| Prompt | Аргументы | Назначение |
+|---|---|---|
+| `research-review` | idea, runId? | Check the idea for duplicates the research-first way and report coverage honestly. |
+| `analysis-review` | runId | Judge the researched candidates and require an adopt / extend / fork / build decision with evidence. |
+| `test-review` | runId | Independently verify audit, zip layout and Forever TOC rules before versioning. |
+| `release-checklist` | runId | Version, dry-run deploy, live confirmation and vault documentation in the right order. |

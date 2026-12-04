@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { auditAddon, findAuditor } from "../core/audit.mjs";
+import { formatScore, listEvalSuites, scoreSuite } from "../core/evals.mjs";
 import { searchKnowledge } from "../core/knowledge.mjs";
 import { researchExistingAddons } from "../core/research.mjs";
 import { FOREVER, FOREVER_RULES } from "../core/forever.mjs";
@@ -438,6 +439,45 @@ async function commandDocs(positionals, flags) {
   throw new Error("Usage: waf docs sync|check [--json]");
 }
 
+function readResponses(raw, skill) {
+  if (Array.isArray(raw)) return raw;
+  if (raw?.skills?.[skill]?.responses) return raw.skills[skill].responses;
+  if (raw?.skills?.[skill]) return raw.skills[skill];
+  if (raw?.responses) return raw.responses;
+  if (raw?.cases) return raw.cases;
+  return raw;
+}
+
+async function commandEval(positionals, flags) {
+  const action = positionals[0];
+  const suites = await listEvalSuites();
+  if (!action || action === "--list" || action === "list") {
+    if (flags.json) return json({ suites: suites.map(({ skill, file, suite, ok, problems }) => ({ skill, file, ok, problems, cases: suite?.cases.length ?? 0 })) }), suites.every((item) => item.ok);
+    out(`skill evals: ${suites.length} suite(s), ${suites.reduce((sum, item) => sum + (item.suite?.cases.length ?? 0), 0)} case(s)`);
+    for (const item of suites) {
+      out(`  ${item.skill.padEnd(26)} ${String(item.suite?.cases.length ?? 0).padStart(2)} case(s)  ${item.ok ? "OK" : "INVALID"}`);
+      for (const problem of item.problems) out(`    PROBLEM ${problem}`);
+    }
+    return suites.every((item) => item.ok);
+  }
+  if (action === "check") {
+    if (flags.json) return json({ ok: suites.every((item) => item.ok), problems: suites.flatMap((item) => item.problems.map((problem) => ({ skill: item.skill, problem }))) }), suites.every((item) => item.ok);
+    const invalid = suites.filter((item) => !item.ok);
+    out(`eval check: ${invalid.length ? "INVALID" : "OK"} (${suites.length} suites)`);
+    for (const item of invalid) for (const problem of item.problems) out(`  ${item.skill}: ${problem}`);
+    return invalid.length === 0;
+  }
+  const suite = suites.find((item) => item.skill === action || item.file === action);
+  if (!suite) throw new Error(`Unknown eval suite: ${action} (see waf eval --list)`);
+  if (!suite.ok) throw new Error(`Invalid eval suite ${suite.skill}: ${suite.problems.join("; ")}`);
+  if (!flags.responses) throw new Error("Usage: waf eval <skill> --responses <file.json>");
+  const raw = JSON.parse(await fs.readFile(path.resolve(flags.responses), "utf8"));
+  const score = scoreSuite(suite.suite, readResponses(raw, suite.skill));
+  if (flags.json) return json(score), score.failed === 0;
+  out(formatScore(score));
+  return score.failed === 0;
+}
+
 function usage() {
   out(`waf — World of Warcraft: Forever addon factory
 
@@ -463,6 +503,8 @@ Usage:
   waf platform
   waf doctor [--json]
   waf skills list|check|install [--dest <dir>] [--force] [--json]
+  waf eval --list|check [--json]
+  waf eval <skill> --responses <file> [--json]
   waf docs sync|check [--json]
   waf mcp
 
@@ -491,6 +533,7 @@ async function main() {
   if (command === "next") return commandNext(positionals);
   if (command === "doctor") return commandDoctor();
   if (command === "skills") return commandSkills(positionals, flags);
+  if (command === "eval") return commandEval(positionals, flags);
   if (command === "docs") return commandDocs(positionals, flags);
   if (command === "check-duplicate") return commandCheckDuplicate(flags, lists);
   if (command === "audit") return commandAudit(positionals, flags);

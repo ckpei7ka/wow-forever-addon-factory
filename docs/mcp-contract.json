@@ -2,7 +2,7 @@
   "generator": "waf docs sync",
   "server": {
     "name": "wow-addon-factory",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "toolCount": 24,
   "tools": [
@@ -783,6 +783,79 @@
         },
         "additionalProperties": false
       }
+    }
+  ],
+  "resources": [
+    {
+      "uri": "waf://contract",
+      "name": "factory-contract",
+      "mimeType": "application/json",
+      "description": "Platform constants, mandatory rules, the nine pipeline stages and the MCP tool contract as one JSON document."
+    },
+    {
+      "uri": "waf://runs",
+      "name": "runs",
+      "mimeType": "application/json",
+      "description": "Every run with status, current stage and addon version. Read one run through waf://runs/{id}."
+    }
+  ],
+  "resourceTemplates": [
+    {
+      "uriTemplate": "waf://runs/{id}",
+      "name": "run",
+      "mimeType": "application/json",
+      "description": "Stage states, failed gates, artifacts and recent events for a single run id."
+    }
+  ],
+  "prompts": [
+    {
+      "name": "research-review",
+      "description": "Check the idea for duplicates the research-first way and report coverage honestly.",
+      "arguments": [
+        {
+          "name": "idea",
+          "description": "The addon idea, one or two sentences",
+          "required": true
+        },
+        {
+          "name": "runId",
+          "description": "Existing run id, when the run is already created",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "analysis-review",
+      "description": "Judge the researched candidates and require an adopt / extend / fork / build decision with evidence.",
+      "arguments": [
+        {
+          "name": "runId",
+          "description": "Run id whose analysis must be reviewed",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "test-review",
+      "description": "Independently verify audit, zip layout and Forever TOC rules before versioning.",
+      "arguments": [
+        {
+          "name": "runId",
+          "description": "Run id entering the test stage",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "release-checklist",
+      "description": "Version, dry-run deploy, live confirmation and vault documentation in the right order.",
+      "arguments": [
+        {
+          "name": "runId",
+          "description": "Run id being released",
+          "required": true
+        }
+      ]
     }
   ]
 }

@@ -3,7 +3,17 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  GetPromptRequestSchema,
+  ListPromptsRequestSchema,
+  ListResourcesRequestSchema,
+  ListResourceTemplatesRequestSchema,
+  ListToolsRequestSchema,
+  McpError,
+  ReadResourceRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import { auditAddon } from "../core/audit.mjs";
 import { AGENT_ROLES, agentModelMatrix, loadAgentModels, resolveAgentRoute, spawnArgs } from "../core/agent-models.mjs";
 import { uploadDryRun, uploadFile } from "../core/curseforge.mjs";
@@ -32,7 +42,11 @@ const INSTRUCTIONS = [
   "Research-first: waf_research must pass with full coverage before waf_analyze can justify waf_develop. Partial coverage (for example no CURSEFORGE_API_KEY) blocks by design; do not bypass it.",
   "Live publishing (waf_publish_github, waf_publish_curseforge, waf_deploy_stage with live=true) requires explicit human confirmation: pass confirmLive=true only after the user approved, and keep the dry-run default otherwise.",
   "Before following a skill by hand, call waf_skills_check; installed skills can drift from the repository copy, and `waf skills install --force` repairs them.",
+  "Knowledge lives in resources: waf://contract is the platform and tool contract, waf://runs lists runs, waf://runs/{id} reads one run. Prompts research-review, analysis-review, test-review and release-checklist encode the review gates.",
 ].join("\n");
+
+const ADVISORY_NOTE =
+  "Model routing is advisory: this server never spawns agents and never applies these routes itself. A DSH preset or AgentTeams session must allow-list the route and dispatch the role; see docs/agent-roles.md.";
 
 export const TOOLS = [
   {
@@ -414,6 +428,132 @@ for (const tool of TOOLS) {
   tool.annotations = annotations;
 }
 
+export const RESOURCES = [
+  {
+    uri: "waf://contract",
+    name: "factory-contract",
+    title: "Factory contract",
+    description: "Platform constants, mandatory rules, the nine pipeline stages and the MCP tool contract as one JSON document.",
+    mimeType: "application/json",
+  },
+  {
+    uri: "waf://runs",
+    name: "runs",
+    title: "Pipeline runs",
+    description: "Every run with status, current stage and addon version. Read one run through waf://runs/{id}.",
+    mimeType: "application/json",
+  },
+];
+
+export const RESOURCE_TEMPLATES = [
+  {
+    uriTemplate: "waf://runs/{id}",
+    name: "run",
+    title: "One pipeline run",
+    description: "Stage states, failed gates, artifacts and recent events for a single run id.",
+    mimeType: "application/json",
+  },
+];
+
+export const PROMPTS = [
+  {
+    name: "research-review",
+    title: "Research before building",
+    description: "Check the idea for duplicates the research-first way and report coverage honestly.",
+    arguments: [
+      { name: "idea", description: "The addon idea, one or two sentences", required: true },
+      { name: "runId", description: "Existing run id, when the run is already created", required: false },
+    ],
+  },
+  {
+    name: "analysis-review",
+    title: "Analysis decision review",
+    description: "Judge the researched candidates and require an adopt / extend / fork / build decision with evidence.",
+    arguments: [{ name: "runId", description: "Run id whose analysis must be reviewed", required: true }],
+  },
+  {
+    name: "test-review",
+    title: "Test and package review",
+    description: "Independently verify audit, zip layout and Forever TOC rules before versioning.",
+    arguments: [{ name: "runId", description: "Run id entering the test stage", required: true }],
+  },
+  {
+    name: "release-checklist",
+    title: "Release checklist",
+    description: "Version, dry-run deploy, live confirmation and vault documentation in the right order.",
+    arguments: [{ name: "runId", description: "Run id being released", required: true }],
+  },
+];
+
+const FORMAT = (value) => JSON.stringify(value, null, 2);
+
+async function runStateLine(runId) {
+  if (!runId) return "";
+  const { run } = await loadRun(runId);
+  const state = summary(run);
+  return `\nCurrent run state (from run.json, the source of truth):\n${FORMAT(state)}\n`;
+}
+
+async function readResource(uri) {
+  if (uri === "waf://contract") {
+    return {
+      name: SERVER_INFO.name,
+      version: SERVER_INFO.version,
+      platform: FOREVER,
+      rules: FOREVER_RULES,
+      stages: STAGES,
+      stageMeta: STAGE_META,
+      resources: RESOURCES.map((item) => item.uri),
+      tools: TOOLS.map((tool) => ({ name: tool.name, title: tool.title, annotations: tool.annotations })),
+    };
+  }
+  if (uri === "waf://runs") return { runs: await listRuns() };
+  const match = /^waf:\/\/runs\/([^/?#]+)$/.exec(uri);
+  if (match) {
+    const { run } = await loadRun(decodeURIComponent(match[1]));
+    return summary(run);
+  }
+  throw new Error(`Unknown resource ${uri}`);
+}
+
+async function buildPrompt(name, args) {
+  const prompt = PROMPTS.find((item) => item.name === name);
+  if (!prompt) throw new Error(`Unknown prompt ${name}`);
+  for (const argument of prompt.arguments ?? []) {
+    if (argument.required && !String(args[argument.name] ?? "").trim()) {
+      throw new Error(`Missing required prompt argument "${argument.name}" for ${name}`);
+    }
+  }
+  const state = await runStateLine(args.runId);
+  const texts = {
+    "research-review": [
+      `Idea: ${args.idea ?? "(not provided)"}`,
+      "Before any implementation: call waf_check_duplicate with the idea and its must-have features. Treat coverage=partial as inconclusive, not as proof of uniqueness, and name the missing source (for example CURSEFORGE_API_KEY).",
+      "If duplicateRisk is high, recommend using, extending or forking the existing addon and do not call waf_develop. Only waf_init_run + waf_research after a low risk, and report every gate from run.json rather than claiming the stage passed.",
+      "Never pass allowPartial silently: list both options (obtain the key or accept partial at the user's explicit choice).",
+    ].join("\n"),
+    "analysis-review": [
+      "Read waf_run_status and the analysis.json artifact, then judge the decision: adopt / extend / fork / build.",
+      "Require evidence per candidate: supportsForever, Forever evidence (Interface 16001), download signal, last update and licence. A forced build is valid only with a concrete reason recorded via waf_analyze {forceBuild:true, reason}.",
+      "If an existing addon covers the idea, keep the pipeline blocked and say what to reuse instead. Do not summarize a failed gate as success.",
+    ].join("\n"),
+    "test-review": [
+      "Independently run waf_audit and waf_test. Do not trust another agent's prose: quote the gate ids from waf_run_status.",
+      "A passing zip has exactly one top-level folder, a main .toc with ## Interface: 16001 and no missing declared files. Lua must parse as 5.1 and XML must be well-formed.",
+      "Report every error with file and line, plus whether audit ran in addon-auditor or fallback mode. If a gate is wrong, fix the gate and its test rather than bypassing it.",
+    ].join("\n"),
+    "release-checklist": [
+      "Order: waf_version_stage -> waf_deploy_stage (dry-run) -> waf_verify -> waf_document.",
+      "Live publishing is never automatic: waf_deploy_stage / waf_publish_curseforge need explicit human confirmation and confirmLive=true. The first CurseForge upload for a project is manual (--first-upload-manual, then --manual-upload-confirmed).",
+      "Verify the released zip exists, contains Interface 16001 and is installable before documenting. The vault note must link release <-> run <-> errors <-> diagnostics <-> addon, and links_resolve must pass.",
+    ].join("\n"),
+  };
+  return {
+    description: prompt.description,
+    messages: [{ role: "user", content: { type: "text", text: `${texts[name]}${state}` } }],
+  };
+}
+
 function text(value) {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
@@ -483,8 +623,13 @@ export async function handle(name, args = {}) {
   }
   if (name === "waf_agent_route") {
     const config = loadAgentModels(ROOT);
+    const advisory = {
+      advisory: true,
+      advisoryNote: ADVISORY_NOTE,
+    };
     if (args.role === undefined) {
       return {
+        ...advisory,
         matrix: agentModelMatrix(config),
         roles: AGENT_ROLES.map((role) => resolveAgentRoute(config, role)),
         hint: "Pass escalate=true to get the declared cloud fallback for a role.",
@@ -492,6 +637,7 @@ export async function handle(name, args = {}) {
     }
     const options = { escalate: args.escalate === true };
     return {
+      ...advisory,
       role: args.role,
       route: resolveAgentRoute(config, args.role, options),
       spawnArgs: spawnArgs(config, args.role, options),
@@ -660,9 +806,11 @@ export async function handle(name, args = {}) {
   }
 }
 
-async function main() {
-  loadEnv();
-  const server = new Server(SERVER_INFO, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+export function createServer() {
+  const server = new Server(SERVER_INFO, {
+    capabilities: { tools: {}, resources: {}, prompts: {} },
+    instructions: INSTRUCTIONS,
+  });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
@@ -674,8 +822,32 @@ async function main() {
       return fail(error.message);
     }
   });
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: RESOURCES }));
+  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: RESOURCE_TEMPLATES }));
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    const uri = request.params.uri;
+    try {
+      return { contents: [{ uri, mimeType: "application/json", text: text(await readResource(uri)) }] };
+    } catch (error) {
+      throw new McpError(ErrorCode.InvalidParams, `Cannot read ${uri}: ${error.message}`);
+    }
+  });
+  server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: PROMPTS }));
+  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+    try {
+      return await buildPrompt(request.params.name, request.params.arguments ?? {});
+    } catch (error) {
+      throw new McpError(ErrorCode.InvalidParams, error.message);
+    }
+  });
+  return server;
+}
+
+async function main() {
+  loadEnv();
+  const server = createServer();
   await server.connect(new StdioServerTransport());
-  process.stderr.write(`wow-addon-factory MCP server ready (${TOOLS.length} tools)\n`);
+  process.stderr.write(`wow-addon-factory MCP server ready (${TOOLS.length} tools, ${RESOURCES.length} resources, ${PROMPTS.length} prompts)\n`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {

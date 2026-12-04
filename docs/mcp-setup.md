@@ -47,6 +47,8 @@ node mcp-server/server.mjs < test/mcp-smoke.jsonl
 ## Что сервер гарантирует
 
 - Аргументы проверяются по `inputSchema` до запуска стадии: неизвестный ключ, отсутствующее обязательное поле, неверный тип или enum дают `Invalid arguments for <tool>: ...`.
+- Кроме инструментов сервер отдаёт ресурсы (`waf://contract`, `waf://runs`, `waf://runs/{id}`) и prompt-шаблоны ревью (`research-review`, `analysis-review`, `test-review`, `release-checklist`); они описаны в `docs/mcp-tools.md`.
+- `waf_agent_route` возвращает `advisory: true`: сервер не запускает агентов, а только разрешает маршрут для DSH/AgentTeams (см. `docs/agent-roles.md`).
 - Записывающие инструменты (`waf_init_run`, `waf_develop`, `waf_package`, `waf_bump_version`, `waf_document`, `waf_run_stage`) принимают пути только внутри фабрики, текущего каталога или каталогов из `WAF_ALLOWED_ROOTS`. Чтение не ограничено.
 - `waf_publish_curseforge`/`waf_deploy_stage` в live-режиме требуют `confirmLive: true`; `waf_publish_github` по умолчанию dry-run.
 - Инструменты с `destructiveHint: false` и `readOnlyHint: true` (см. `docs/mcp-contract.json`) можно вызывать без риска изменить репозиторий.

@@ -28,7 +28,7 @@ Most addon generators stop at "here is a Lua file". This one treats an addon lik
 |---|---|---|
 | Deterministic core | `core/` | TOC parsing, Lua 5.1 lint, XML validation, packaging, semver, GitHub API, CurseForge API, research, audit, run state |
 | Pipeline CLI (`waf`) | `pipeline/` | Stages, gates, artifacts, human and agent commands |
-| MCP server | `mcp-server/server.mjs` | 24 stdio tools with titles, annotations and schema validation: research, develop, test, deploy, document, route models, check skills |
+| MCP server | `mcp-server/server.mjs` | 24 stdio tools, 2 resources and 4 prompt templates with titles, annotations and schema validation: research, develop, test, deploy, document, route models, check skills |
 | Addon template | `templates/addon/` | TOC 16001, Lua skeleton, `.pkgmeta`, GitHub CI + release workflow |
 | Agents | `agents/` | Roles, ownership boundaries, handoff protocol |
 | Skills | `skills/` | MCP-first stage instructions with generated references and evals; `waf skills check` detects installed-copy drift |
@@ -143,7 +143,7 @@ These are enforced by the core and documented in [docs/forever-platform.md](docs
 The server is a thin stdio transport over the same stages as the CLI. It returns JSON and never executes arbitrary code.
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (24 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (24 tools, 2 resources, 4 prompts)"
 ```
 
 Register it in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (see [docs/mcp-setup.md](docs/mcp-setup.md) for the full snippet, including the `name` vs `serverName` rule):
@@ -168,6 +168,14 @@ Tools appear as `mcp__wow_addon_factory__*` in a new session. Live operations re
 
 The tool list, titles, annotations and input schemas are generated into [docs/mcp-contract.json](docs/mcp-contract.json) and [docs/mcp-tools.md](docs/mcp-tools.md); `waf docs check` fails when either drifts from `mcp-server/server.mjs`.
 
+Besides tools, the server exposes read-only resources — `waf://contract` (platform, rules, stages and tool surface), `waf://runs` and `waf://runs/{id}` — and four review prompts (`research-review`, `analysis-review`, `test-review`, `release-checklist`) that carry the gates and, when a run id is passed, its current `run.json` state. Resources and prompts are generated into the same docs, and `test/mcp-protocol.test.mjs` drives them through an in-memory MCP client.
+
+## Reliability
+
+- **Concurrent stage calls are serialized.** `run.json` is read-modify-written under an exclusive lock file (`core/lock.mjs`): a second writer waits, a lock left by a dead process is reclaimed, and a timeout names the holder. Writes go through a temp file + rename, so a crash cannot leave half a JSON document.
+- **Release zips are byte-reproducible.** `core/package.mjs` sorts entries and writes a fixed 1980-01-01 DOS timestamp, so rebuilding the same tree yields the same SHA256; `npm test` asserts it.
+- **Routing is advisory.** `waf_agent_route` returns `advisory: true`: the server never spawns agents, it only resolves the route a caller must pass to DSH or AgentTeams.
+
 ## Skills
 
 The seven skills in `skills/` are the agent-facing entry point: MCP-first instructions for each stage, with the exact gates that must pass, the fallback CLI commands, generated `references/` and `evals/evals.json`. The server itself is the source of truth for tool names and arguments:
@@ -177,7 +185,12 @@ waf skills list                 # repo skills, descriptions and sizes
 waf skills check                # compare installed copies with the repo (exit 1 on drift)
 waf skills install --force      # copy to $DSH_HOME/skills and write the manifest
 waf docs check                  # generated docs and skill references are current
+waf eval --list                 # eval suites: expected first tool, required facts, forbidden claims
+waf eval check                  # validate every evals.json against waf-skill-eval/v1
+waf eval wow-forever-research --responses answers.json   # score recorded answers
 ```
+
+`waf eval` never calls a model: it scores a recorded transcript (case id → `text`/`tools`) against the expectations, so the result is reproducible. A missing answer fails the case instead of passing silently; recording the answers is the caller's job (CI or another harness).
 
 `waf doctor` reports skill drift. Installing into `$DSH_HOME/skills` writes outside the repository, so a sandbox that only allows the workspace needs explicit permission for that one command.
 
@@ -265,6 +278,7 @@ wow-addon-factory/
 - [WoW Forever platform](docs/forever-platform.md)
 - [MCP tools](docs/mcp-tools.md)
 - [MCP setup](docs/mcp-setup.md)
+- [MCP publishing](docs/mcp-publishing.md)
 - [Changelog](CHANGELOG.md)
 - [GitHub Actions](docs/github-actions.md)
 - [CurseForge](docs/curseforge.md)
@@ -278,7 +292,7 @@ wow-addon-factory/
 - `addon-auditor` is optional. Without it the pipeline uses a built-in fallback audit and records that fact in `test.json`.
 - Live GitHub/CurseForge publishing requires your own tokens and a real project id; dry-run is the tested path in a fresh clone.
 - `waf skills install` writes to `$DSH_HOME/skills`; under a workspace-only sandbox it needs explicit permission, and `waf skills check` then reports drift until the install runs.
-- `evals/evals.json` documents expected routing and first tool calls, but the evaluations are reviewed manually — there is no automated scoring harness yet.
+- `evals/evals.json` documents expected routing and first tool calls. `waf eval` scores recorded answers deterministically; no answers are recorded in this repository, so a green `waf eval check` proves the fixtures are valid, not that a model passed them.
 - CurseForge without an API key returns zero research candidates and records `blocked`, rather than silently returning an empty list.
 - Some hosting/sandbox environments forbid child processes. GitHub publishing therefore uses the HTTPS Git Data API; local `git` is only needed for changelogs and tags, and degrades safely.
 

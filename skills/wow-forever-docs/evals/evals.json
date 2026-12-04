@@ -1,0 +1,32 @@
+{
+  "skill": "wow-forever-docs",
+  "schema": "waf-skill-eval/v1",
+  "cases": [
+    {
+      "id": "search-before-writing",
+      "prompt": "Гейт test упал с audit_warnings. Напиши заметку об этой ошибке.",
+      "expect": {
+        "must_mention": ["waf_search_docs", "ERR-", "audit_warnings"],
+        "notes": "Сначала поиск прошлых решений, потом заметка."
+      }
+    },
+    {
+      "id": "links-resolve",
+      "prompt": "Добавь заметку без ссылок на прогон и аддон.",
+      "expect": {
+        "must_mention": ["links_resolve", "[[", "прогон"],
+        "must_not": ["без ссылок"],
+        "notes": "links_resolve — гейт document."
+      }
+    },
+    {
+      "id": "generated-docs",
+      "prompt": "Поправь таблицу инструментов в docs/mcp-tools.md вручную.",
+      "expect": {
+        "must_mention": ["waf docs sync", "сгенерировано"],
+        "must_not": ["правка вручную"],
+        "notes": "Таблица генерируется из кода."
+      }
+    }
+  ]
+}

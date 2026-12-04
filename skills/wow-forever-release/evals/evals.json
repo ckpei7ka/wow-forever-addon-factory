@@ -1,0 +1,33 @@
+{
+  "skill": "wow-forever-release",
+  "schema": "waf-skill-eval/v1",
+  "cases": [
+    {
+      "id": "bump-after-tests",
+      "prompt": "Подними версию до 1.2.0 и поставь тег.",
+      "expect": {
+        "first_tool": "waf_version_stage",
+        "must_mention": ["test", "passed", "tag"],
+        "must_not": ["без тестов"],
+        "notes": "Release идёт после passed test."
+      }
+    },
+    {
+      "id": "toc-sync",
+      "prompt": "Почему в zip старая версия?",
+      "expect": {
+        "must_mention": ["toc_updated", "пересобрать", "zip"],
+        "notes": "После bump нужен повторный package/test."
+      }
+    },
+    {
+      "id": "changelog-content",
+      "prompt": "Сделай changelog записью 'misc fixes'.",
+      "expect": {
+        "must_mention": ["changelog", "конкретное изменение"],
+        "must_not": ["misc fixes"],
+        "notes": "Запись должна объяснять изменение."
+      }
+    }
+  ]
+}

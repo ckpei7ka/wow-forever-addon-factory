@@ -28,10 +28,10 @@ Most addon generators stop at "here is a Lua file". This one treats an addon lik
 |---|---|---|
 | Deterministic core | `core/` | TOC parsing, Lua 5.1 lint, XML validation, packaging, semver, GitHub API, CurseForge API, research, audit, run state |
 | Pipeline CLI (`waf`) | `pipeline/` | Stages, gates, artifacts, human and agent commands |
-| MCP server | `mcp-server/server.mjs` | 23 stdio tools for agents: research, develop, test, deploy, document, route models |
+| MCP server | `mcp-server/server.mjs` | 24 stdio tools with titles, annotations and schema validation: research, develop, test, deploy, document, route models, check skills |
 | Addon template | `templates/addon/` | TOC 16001, Lua skeleton, `.pkgmeta`, GitHub CI + release workflow |
 | Agents | `agents/` | Roles, ownership boundaries, handoff protocol |
-| Skills | `skills/` | Step-by-step instructions for each stage |
+| Skills | `skills/` | MCP-first stage instructions with generated references and evals; `waf skills check` detects installed-copy drift |
 | Obsidian vault | `vault/` (generated) | Linked graph of runs, addons, releases, diagnostics and gate errors |
 | Docs | `docs/` | Platform, pipeline, GitHub Actions, CurseForge, MCP, model routing, ADRs |
 
@@ -95,7 +95,7 @@ waf status <run-id>         # run.json summary as JSON
 waf next <run-id>           # next stage and exact command
 waf doctor                  # environment and credential readiness
 waf platform                # Forever constants and rules
-npm test                    # node:test suite (23 tests)
+npm test                    # node:test suite (45 tests)
 npm run agents -- matrix    # agent role -> provider/model routes
 ```
 
@@ -143,10 +143,10 @@ These are enforced by the core and documented in [docs/forever-platform.md](docs
 The server is a thin stdio transport over the same stages as the CLI. It returns JSON and never executes arbitrary code.
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (24 tools)"
 ```
 
-Register it in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (see [docs/mcp-tools.md](docs/mcp-tools.md) for the full snippet):
+Register it in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (see [docs/mcp-setup.md](docs/mcp-setup.md) for the full snippet, including the `name` vs `serverName` rule):
 
 ```yaml
 - insert:
@@ -165,6 +165,21 @@ Register it in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (see [docs/mcp-to
 ```
 
 Tools appear as `mcp__wow_addon_factory__*` in a new session. Live operations require `dryRun: false` (publish tools) or `live: true` **and** `confirmLive: true` (stage tools). Full tool list: [docs/mcp-tools.md](docs/mcp-tools.md).
+
+The tool list, titles, annotations and input schemas are generated into [docs/mcp-contract.json](docs/mcp-contract.json) and [docs/mcp-tools.md](docs/mcp-tools.md); `waf docs check` fails when either drifts from `mcp-server/server.mjs`.
+
+## Skills
+
+The seven skills in `skills/` are the agent-facing entry point: MCP-first instructions for each stage, with the exact gates that must pass, the fallback CLI commands, generated `references/` and `evals/evals.json`. The server itself is the source of truth for tool names and arguments:
+
+```bash
+waf skills list                 # repo skills, descriptions and sizes
+waf skills check                # compare installed copies with the repo (exit 1 on drift)
+waf skills install --force      # copy to $DSH_HOME/skills and write the manifest
+waf docs check                  # generated docs and skill references are current
+```
+
+`waf doctor` reports skill drift. Installing into `$DSH_HOME/skills` writes outside the repository, so a sandbox that only allows the workspace needs explicit permission for that one command.
 
 ## Obsidian knowledge vault
 
@@ -219,11 +234,11 @@ Secrets are read from the process environment only; MCP schemas never accept tok
 ## Tests and CI
 
 ```bash
-npm test          # node:test, 23 tests, no network required
+npm test          # node:test, 45 tests, no network required
 npm run test:ci   # same suite for CI
 ```
 
-The suite covers TOC parsing, Lua/XML validation, semver, changelog, packaging, research merging, the vault graph (including broken-link checks), agent routing and the MCP tool registry. Tests use temporary directories; the only fixture is [`examples/ForeverHello`](examples/ForeverHello). GitHub Actions runs the suite on Node 20 and 22 via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+The suite covers TOC parsing, Lua/XML validation, semver, changelog, packaging, research merging, the vault graph (including broken-link checks), agent routing, the MCP tool registry (titles, annotations, closed schemas, argument validation), the path guard, skill source validation, skill drift/install/repair and the generated docs snapshot. Tests use temporary directories; the only fixture is [`examples/ForeverHello`](examples/ForeverHello). GitHub Actions runs the suite on Ubuntu and Windows with Node 20 and 22 via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ## Repository layout
 
@@ -249,6 +264,8 @@ wow-addon-factory/
 - [Pipeline and gates](docs/pipeline.md)
 - [WoW Forever platform](docs/forever-platform.md)
 - [MCP tools](docs/mcp-tools.md)
+- [MCP setup](docs/mcp-setup.md)
+- [Changelog](CHANGELOG.md)
 - [GitHub Actions](docs/github-actions.md)
 - [CurseForge](docs/curseforge.md)
 - [Agents and handoff](docs/agent-roles.md)
@@ -260,6 +277,8 @@ wow-addon-factory/
 
 - `addon-auditor` is optional. Without it the pipeline uses a built-in fallback audit and records that fact in `test.json`.
 - Live GitHub/CurseForge publishing requires your own tokens and a real project id; dry-run is the tested path in a fresh clone.
+- `waf skills install` writes to `$DSH_HOME/skills`; under a workspace-only sandbox it needs explicit permission, and `waf skills check` then reports drift until the install runs.
+- `evals/evals.json` documents expected routing and first tool calls, but the evaluations are reviewed manually — there is no automated scoring harness yet.
 - CurseForge without an API key returns zero research candidates and records `blocked`, rather than silently returning an empty list.
 - Some hosting/sandbox environments forbid child processes. GitHub publishing therefore uses the HTTPS Git Data API; local `git` is only needed for changelogs and tags, and degrades safely.
 

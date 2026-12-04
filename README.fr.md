@@ -95,7 +95,7 @@ waf status <run-id>         # résumé de run.json en JSON
 waf next <run-id>           # étape suivante et commande exacte
 waf doctor                  # environnement et identifiants
 waf platform                # constantes et règles Forever
-npm test                    # node:test (32 tests)
+npm test                    # node:test suite (45 tests)
 npm run agents -- matrix    # rôle -> provider/modèle
 ```
 
@@ -141,7 +141,7 @@ Le cœur les applique ; voir [docs/forever-platform.md](docs/forever-platform.md
 Transport stdio fin au-dessus des mêmes étapes que le CLI. Il renvoie du JSON et n'exécute jamais de code arbitraire.
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (24 tools)"
 ```
 
 Enregistrement dans `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (extrait complet dans [docs/mcp-tools.md](docs/mcp-tools.md)) :
@@ -217,7 +217,7 @@ Les secrets sont lus uniquement dans l'environnement du processus ; les schémas
 ## Tests et CI
 
 ```bash
-npm test          # node:test, 23 tests, sans réseau
+npm test          # node:test, 45 tests, sans réseau
 npm run test:ci   # même suite pour la CI
 ```
 

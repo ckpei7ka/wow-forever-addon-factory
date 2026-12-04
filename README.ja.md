@@ -141,7 +141,7 @@ npm run agents -- matrix    # 役割 -> provider/model
 CLI と同じステージ上に載る薄い stdio トランスポートです。JSON を返し、任意コードは実行しません。
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (24 tools)"
 ```
 
 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` に登録します（完全な例は [docs/mcp-tools.md](docs/mcp-tools.md)）：

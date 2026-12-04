@@ -7,3 +7,4 @@
  */
 import "./core.test.mjs";
 import "./agent-models.test.mjs";
+import "./tooling.test.mjs";

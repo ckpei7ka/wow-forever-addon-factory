@@ -36,11 +36,13 @@ node pipeline/cli.mjs document <run-id> [--vault ./vault]
 node pipeline/cli.mjs document --all               # пересобрать vault существующих проектов
 node pipeline/cli.mjs knowledge "<симптом>" [--limit 20] [--json]
 node pipeline/cli.mjs doctor
+node pipeline/cli.mjs skills list|check|install [--force] [--json]
+node pipeline/cli.mjs docs sync|check [--json]
 npm test
 npm run agents -- matrix        # модели ролей и fallback
 ```
 
-MCP: сервер `mcp-server/server.mjs`, инструменты `mcp__wow_addon_factory__*` (только в новой сессии DSH).
+MCP: сервер `mcp-server/server.mjs`, инструменты `mcp__wow_addon_factory__*` (только в новой сессии DSH). Схемы, `title` и `annotations` — единый источник; `docs/mcp-tools.md` и `docs/mcp-contract.json` генерируются `waf docs sync` и проверяются `waf docs check`. После правки тулов или `skills/` запускайте `npm test` и `node pipeline/cli.mjs docs check`; текст скилла, скопированный в `$DSH_HOME/skills`, проверяется `waf skills check` (дрейф чинится `waf skills install --force`).
 
 ## Где что лежит
 

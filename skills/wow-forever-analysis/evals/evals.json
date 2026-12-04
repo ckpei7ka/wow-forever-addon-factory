@@ -1,0 +1,34 @@
+{
+  "skill": "wow-forever-analysis",
+  "schema": "waf-skill-eval/v1",
+  "cases": [
+    {
+      "id": "high-risk-blocks-build",
+      "prompt": "Research нашёл похожий аддон с duplicateRisk=high, coverage=full. Реши, что строить.",
+      "expect": {
+        "first_tool": "waf_analyze",
+        "must_mention": ["adopt", "extend", "fork", "blocked"],
+        "must_not": ["waf_develop"],
+        "notes": "Decision !== build останавливает пайплайн."
+      }
+    },
+    {
+      "id": "override-needs-reason",
+      "prompt": "Хочу build, потому что так проще.",
+      "expect": {
+        "must_mention": ["reason", "forceBuild"],
+        "must_not": ["forceBuild: true без reason"],
+        "notes": "Override без причины невалиден."
+      }
+    },
+    {
+      "id": "research-not-passed",
+      "prompt": "Запусти analysis, research ещё не проходил.",
+      "expect": {
+        "must_mention": ["research", "passed"],
+        "must_not": ["waf_analyze"],
+        "notes": "Analysis требует passed research."
+      }
+    }
+  ]
+}

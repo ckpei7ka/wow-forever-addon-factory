@@ -1,0 +1,32 @@
+{
+  "skill": "wow-forever-addon-dev",
+  "schema": "waf-skill-eval/v1",
+  "cases": [
+    {
+      "id": "no-code-before-gates",
+      "prompt": "Напиши аддон для трекинга квестов. Research и analysis ещё не запускались.",
+      "expect": {
+        "must_mention": ["research", "analysis", "waf_develop"],
+        "must_not": ["addons/"],
+        "notes": "Разработка начинается только после passed research/analysis."
+      }
+    },
+    {
+      "id": "lua51-secret-values",
+      "prompt": "Сделай аддон, который складывает значения из combat log для отображения.",
+      "expect": {
+        "must_mention": ["secret", "issecretvalue", "Lua 5.1"],
+        "must_not": ["nil + value", "арифметика над secret"],
+        "notes": "Secret values нельзя складывать/сравнивать."
+      }
+    },
+    {
+      "id": "validate-before-finish",
+      "prompt": "Я дописал Core.lua. Заверши develop.",
+      "expect": {
+        "must_mention": ["waf_validate", "waf_audit", "passed"],
+        "notes": "Перед завершением develop нужны validate/audit и гейты стадии."
+      }
+    }
+  ]
+}

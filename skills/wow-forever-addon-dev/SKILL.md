@@ -1,63 +1,91 @@
 ---
 name: wow-forever-addon-dev
-description: Develop a World of Warcraft Forever addon (client 1.60.1, TOC 16001, Lua 5.1, mainline API) using the wow-addon-factory template. Use when scaffolding, writing Lua/TOC/XML, adding SavedVariables or a settings UI, or fixing Forever-specific API issues.
+description: Разработай или измени аддон для World of Warcraft: Forever (клиент 1.60.1, TOC 16001, Lua 5.1) через MCP-инструменты wow-addon-factory: создай прогон, пройди research/analysis гейты, сгенерируй шаблон, реализуй Lua/TOC/XML, SavedVariables и настройки. Используй, когда нужно написать код аддона, а не только спланировать, протестировать или опубликовать его.
 ---
 
-# Develop a WoW Forever addon
+# Разработка аддона WoW Forever
 
-## Когда использовать
+MCP-first: действия выполняются инструментами `mcp__wow_addon_factory__*`.
+CLI `node pipeline/cli.mjs ...` — только fallback, когда MCP-сервер недоступен;
+команды дублируют те же стадии и гейты.
 
-- `analysis.decision` = build/extend/fork.
-- Нужно создать аддон, добавить модуль, UI, команду, SavedVariables.
-- Ошибка на Forever: secret values, пустой realm ID, API не найден.
+## 0. Предусловия
 
-## Команды
+1. `waf_skills_check` → `ok: true`. При `drifted`/`missing` не следуй устаревшей
+   копии скилла: попроси выполнить `waf skills install --force` (или сделай это сам,
+   если пользователь разрешил запись в `~/.dsh/skills`).
+2. `wow_forever_platform` → возьми `platform` и `rules`. Не хардкодь `16001`,
+   `1.60.1`, `_forever_`, `WOW_PROJECT_CAMELOT` — они приходят из ответа.
+   Справочник: [references/platform.md](references/platform.md).
+3. Есть прогон: `waf_run_status` (`id`). Нет — `waf_init_run` с `name`,
+   `description`, `mustHave` (1–5 критериев) и получи `id`.
 
-```bash
-node pipeline/cli.mjs develop <run-id> --owner <github> --no-git-init
-node pipeline/cli.mjs validate <run-id>
+## 1. Код без пройденных гейтов не пишется
+
+`develop` разрешён, только если в `waf_run_status`:
+
+- `research.status === "passed"`, `analysis.status === "passed"`;
+- нет `status: "blocked"` на всём прогоне.
+
+Если research/analysis в другом состоянии — сначала
+[wow-forever-research](../wow-forever-research/SKILL.md) и
+[wow-forever-analysis](../wow-forever-analysis/SKILL.md). Не обходи гейт:
+`force`/`build` без причины запрещены (AGENTS.md).
+
+## 2. Сгенерируй основу
+
+```json
+{ "id": "<run-id>", "source": null, "gitInit": false, "author": null }
 ```
 
-Шаблон: `templates/addon/` (TOC 16001, Core/Util/Config, .pkgmeta, CI).
+`waf_develop` создаёт `addons/<Name>/` из `templates/addon/` и сразу валидирует
+TOC, Lua 5.1 и XML. Если аддон уже существует, повторный вызов без `force`
+безопасно падает — это ожидаемо.
 
-## Каркас
+## 3. Реализация в `addons/<Name>/`
 
-```
-AddonName/
-  AddonName.toc          ## Interface: 16001, SavedVariables
-  Core.lua               ns, defaults, ADDON_LOADED, PLAYER_LOGIN
-  Util.lua               safe helpers
-  Config.lua             Settings API с guard
-  Modules/*.lua
-  .pkgmeta
-  README.md CHANGELOG.md LICENSE
-```
+| Файл | Назначение |
+|---|---|
+| `<Name>.toc` | `## Interface: 16001`, `## Version: x.y.z`, `## SavedVariables`, список файлов |
+| `Core.lua` | инициализация, события, SavedVariables |
+| `Options.lua` | панель настроек (опционально) |
+| `Bindings.xml` / `.xml` | только если действительно нужны шаблоны |
 
-## Правила Forever
+Требования:
 
-- **Lua 5.1**: нет `goto`, `//`, битовых операторов; нет `loadstring`, `RunScript`, `require`, `io.*`, опасного `os.*`.
-- **Secret values**: в бою числа могут быть «секретными». Перед арифметикой/сравнением — `issecretvalue(v)`; иначе показывай «—», не падай.
-- **Realm ID** может быть пустым: ключи персонажа строй с fallback (`name-realm` или `name`).
-- **Защищённые действия** — только secure-шаблоны; не вызывай `CastSpellByName` из своего кода.
-- **SavedVariables**: defaults → `CopyTable`/merge → миграция; не перезаписывай чужие настройки.
-- **UI**: modern Settings API с `pcall`/guard; не хукай Blizzard без необходимости.
-- **TOC**: `## Interface: 16001`, `## Version: x.y.z`, файлы в правильном порядке.
+- **Lua 5.1**: нет `goto`, `//`, битовых операторов; нет `loadstring`,
+  `RunScript`, `require`, `io.*`, опасного `os.*`.
+- **Secret values**: не сравнивай, не складывай и не конкатенируй значения,
+  которые могут быть secret (`issecretvalue`), передавай их прямо в API вывода.
+- **Realm ID** может быть пустым — не строй уникальные ключи без fallback.
+- **SavedVariables**: объяви в TOC, инициализируй на `ADDON_LOADED`, не храни
+  фреймы и функции.
+- **Защищённые действия** — только через secure-шаблоны, не в бою.
+- Не добавляй Retail-only API; аддон должен загружаться на Forever.
 
-## Процедура
+Пиши маленькими проверяемыми изменениями: после каждой пачки правок — валидация.
 
-1. Прочитай `analysis.json` и `spec.json`; выбери точки входа.
-2. Собери namespace-таблицу, без глобалов.
-3. Реализуй минимум must-have; не добавляй «на будущее».
-4. Прогони `waf validate` и `waf test`; исправь свои ошибки.
-5. Передай tester'у риски и что проверять.
+## 4. Проверка по ходу
 
-## Запрещено
+- `waf_validate` (`dir: addons/<Name>`) — TOC/Lua/XML, без записи.
+- `waf_audit` — 87 правил, если установлен `addon-auditor`, иначе fallback.
+- `npm test` в репозитории — тесты фабрики, не аддона.
 
-- Хардкодить `16001`/`1.60.1` в логике вместо `FOREVER`.
-- Глотать ошибки `pcall` без debug-лога.
-- Править гейты/тесты, чтобы скрыть баг.
-- Коммитить библиотеки вместо `.pkgmeta` externals.
+## 5. Завершение
 
-## Выход
+Готово, когда `waf_validate.ok === true`, `waf_audit.ok === true`, а в
+`waf_run_status` стадия `develop` — `passed`. Дальше
+[wow-forever-testing](../wow-forever-testing/SKILL.md).
 
-Рабочий `addons/<Name>/`, `develop.json`, PASS на `toc/lua/xml/structure`; README объясняет установку и команды.
+## Запреты
+
+- Не запускай `develop` при `blocked`/`partial` research.
+- Не подгоняй код под тест: тест фабрики проверяет контракт, а не твой аддон.
+- Не логируй токены и содержимое `.env`.
+- Не правь `run.json` руками — только инструментами стадий.
+
+## Справочники
+
+- [references/platform.md](references/platform.md) — платформа и правила (генерируется).
+- [references/tools.md](references/tools.md) — индекс MCP-инструментов (генерируется).
+- `docs/mcp-contract.json` — точные JSON-схемы аргументов.

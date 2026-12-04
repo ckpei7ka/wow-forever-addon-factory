@@ -1,0 +1,788 @@
+{
+  "generator": "waf docs sync",
+  "server": {
+    "name": "wow-addon-factory",
+    "version": "0.2.0"
+  },
+  "toolCount": 24,
+  "tools": [
+    {
+      "name": "wow_forever_platform",
+      "title": "Platform contract",
+      "description": "Return the single source of truth for World of Warcraft: Forever addon development: client 1.60.1, TOC Interface 16001, project id 18, Lua 5.1, install path and the mandatory rules.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_init_run",
+      "title": "Create run",
+      "description": "Create a new pipeline run (one addon idea) with a feature spec and acceptance criteria. Marks intake complete. Each addon gets its own repository later.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "kebab-case run id, e.g. forever-quest-helper"
+          },
+          "name": {
+            "type": "string",
+            "description": "Human addon title"
+          },
+          "description": {
+            "type": "string",
+            "description": "The player problem and what the addon must do"
+          },
+          "mustHave": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Acceptance criteria / required features"
+          },
+          "niceToHave": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "addonName": {
+            "type": "string",
+            "description": "Folder/TOC base name, letters digits underscore"
+          },
+          "version": {
+            "type": "string",
+            "default": "0.1.0"
+          },
+          "curseProjectId": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_list_runs",
+      "title": "List runs",
+      "description": "List all pipeline runs with status, current stage and addon version.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_run_status",
+      "title": "Run status",
+      "description": "Full status of one run: stage states, failed gates, addon paths and events.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_next_step",
+      "title": "Next stage",
+      "description": "Return the next pipeline stage and the exact command to execute it.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_research",
+      "title": "Research existing addons",
+      "description": "Research stage: search CurseForge, GitHub and Forever addon directories for existing/similar addons so the factory does not rebuild what already exists. Writes research.json and gates the stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string",
+            "description": "Override the generated search queries with one query"
+          },
+          "allowEmpty": {
+            "type": "boolean",
+            "description": "Do not fail when no candidate is found (record a genuine gap)"
+          },
+          "allowPartial": {
+            "type": "boolean",
+            "description": "Allow research to pass when CurseForge search is unavailable (coverage is reported as partial, not as proof of uniqueness)"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_check_duplicate",
+      "title": "Duplicate preflight",
+      "description": "Preflight duplicate check without creating a run: search CurseForge, GitHub and Forever directories for an addon with this name/description and report duplicateRisk (high/medium/low), coverage, the closest existing addons and a recommendation. Call this before waf_init_run; stop if risk is high, and treat partial coverage as inconclusive rather than as proof of uniqueness.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Proposed addon name"
+          },
+          "description": {
+            "type": "string",
+            "description": "What the addon does (one or two sentences)"
+          },
+          "mustHave": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Required features, used for relevance scoring"
+          },
+          "query": {
+            "type": "string",
+            "description": "Override the generated search queries"
+          },
+          "maxPages": {
+            "type": "number",
+            "description": "Azeroth.wiki directory pages to scan (default 6)"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_analyze",
+      "title": "Analyze candidates",
+      "description": "Analysis stage: score the researched candidates against the feature spec and decide adopt / extend / fork / build. Blocks the pipeline (status blocked) when an existing addon covers the idea. Writes analysis.json with rationale and risks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "forceBuild": {
+            "type": "boolean",
+            "description": "Force a build decision; requires reason"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why a new addon is justified despite existing ones (required with forceBuild)"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_develop",
+      "title": "Scaffold addon",
+      "description": "Develop stage: scaffold the Forever addon template (or copy an existing source), then validate TOC, Lua 5.1 and XML. Requires research and analysis to be passed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "Copy this addon directory instead of scaffolding"
+          },
+          "force": {
+            "type": "boolean"
+          },
+          "gitInit": {
+            "type": "boolean",
+            "default": true
+          },
+          "author": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_validate",
+      "title": "Validate addon files",
+      "description": "Validate any addon directory against Forever rules: TOC Interface 16001, declared files, SavedVariables, Lua 5.1 lint (luaparse) and XML well-formedness. Does not need a run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_audit",
+      "title": "Audit addon",
+      "description": "Run addon-auditor when available, otherwise the built-in Forever fallback audit. Returns errors/warnings with file and line. Use before packaging.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_test",
+      "title": "Test and package",
+      "description": "Test stage: audit + package the addon into a release zip and verify the zip contains the TOC with Interface 16001 and a single top-level folder. Requires develop to be passed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "strict": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_package",
+      "title": "Package release",
+      "description": "Build the release zip directly from an addon directory (honours .pkgmeta ignore/move-folders), returning zip path, sha256, size and file count.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string"
+          },
+          "outDir": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_bump_version",
+      "title": "Bump version",
+      "description": "Semver bump or explicit set, rewrite ## Version in every TOC, and prepend a changelog entry. Returns previous and new version.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string"
+          },
+          "bump": {
+            "type": "string",
+            "enum": [
+              "patch",
+              "minor",
+              "major",
+              "prerelease"
+            ],
+            "default": "patch"
+          },
+          "set": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_version_stage",
+      "title": "Version stage",
+      "description": "Version stage for a run: bump/set version, update TOCs, generate changelog from git and optionally create an annotated tag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "bump": {
+            "type": "string",
+            "enum": [
+              "patch",
+              "minor",
+              "major",
+              "prerelease"
+            ]
+          },
+          "set": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_publish_github",
+      "title": "Publish to GitHub",
+      "description": "Create the addon's own GitHub repository and push it. Dry-run by default; a live push needs dryRun=false and GITHUB_TOKEN. Never deploys to CurseForge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean",
+            "default": false
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "dir",
+          "owner",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_publish_curseforge",
+      "title": "Publish to CurseForge",
+      "description": "Upload a built zip to CurseForge tagged Forever 1.60.1. Dry-run by default. First project upload must be manual (platform policy). Live upload needs dryRun=false, confirmLive=true and CF_API_TOKEN.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "zipPath": {
+            "type": "string"
+          },
+          "changelog": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "releaseType": {
+            "type": "string",
+            "enum": [
+              "alpha",
+              "beta",
+              "release"
+            ],
+            "default": "release"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": true
+          },
+          "confirmLive": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "projectId",
+          "zipPath"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_deploy_stage",
+      "title": "Deploy stage",
+      "description": "Deploy stage: dry-run by default (builds the zip, checks GitHub + CurseForge credentials and paths). Live requires live=true and confirmLive=true. CurseForge first upload is manual.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "curseId": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "live": {
+            "type": "boolean",
+            "default": false
+          },
+          "confirmLive": {
+            "type": "boolean",
+            "default": false
+          },
+          "firstUploadManual": {
+            "type": "boolean",
+            "default": false
+          },
+          "manualUploadConfirmed": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_verify",
+      "title": "Verify release",
+      "description": "Verify stage: prove the release zip exists, contains Interface 16001 and is installable, and report GitHub/CurseForge deployment state.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_document",
+      "title": "Document in vault",
+      "description": "Document stage: write/update the Obsidian knowledge vault for a run — run note, addon note, release note, one diagnostic note per stage and one note per error signature with cause/fix/prevention, all cross-linked (release ↔ run ↔ errors ↔ diagnostics ↔ addon). Safe to re-run: manual notes outside generated blocks are preserved. For existing projects after a factory upgrade, run `waf document --all` from the CLI to rebuild every run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "vault": {
+            "type": "string",
+            "description": "Optional vault directory (default: vault/ in the factory, or WAF_VAULT_DIR)"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_search_docs",
+      "title": "Search knowledge base",
+      "description": "Search the knowledge vault by symptom or keyword before diagnosing or scanning again. Returns error, diagnostic, pattern, run and release notes with file and snippet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Symptom, gate id, error text or keyword"
+          },
+          "limit": {
+            "type": "number",
+            "default": 20
+          },
+          "vault": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_run_stage",
+      "title": "Run any stage",
+      "description": "Generic stage runner for a run. Allowed stages: research, analysis, develop, test, version, deploy, verify, document. Deploy stays dry-run unless live=true and confirmLive=true.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "research",
+              "analysis",
+              "develop",
+              "test",
+              "version",
+              "deploy",
+              "verify",
+              "document"
+            ]
+          },
+          "flags": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "id",
+          "stage"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_agent_route",
+      "title": "Model routing",
+      "description": "Model routing for the factory agents: with a role, return that role's provider/model/reasoning_effort to pass to the agent launch (escalate=true picks the cloud fallback); without a role, return the full matrix and every route from config/agent-models.json.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "orchestrator | researcher | analyst | developer | tester | release-manager | deployer | documentarian"
+          },
+          "escalate": {
+            "type": "boolean",
+            "default": false,
+            "description": "Pick the declared fallback route instead of the primary one"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "waf_skills_check",
+      "title": "Check installed skills",
+      "description": "Compare the skills in this checkout with the skills installed in DSH (default ~/.dsh/skills): report missing, drifted and managed skills. Run before following a skill by hand; the CLI command `waf skills install --force` repairs drift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dest": {
+            "type": "string",
+            "description": "Skills directory to compare (default ~/.dsh/skills)"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}

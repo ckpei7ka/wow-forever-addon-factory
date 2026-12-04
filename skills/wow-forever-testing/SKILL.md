@@ -1,57 +1,75 @@
 ---
 name: wow-forever-testing
-description: "Independently test a WoW Forever addon: TOC 16001, Lua 5.1 hazards, XML, SavedVariables, secret values, packaging zip, and manual edge cases. Use before versioning or when a release gate fails."
+description: Независимо проверь аддон World of Warcraft: Forever перед версией и релизом — TOC 16001, Lua 5.1-опасности, XML, SavedVariables, secret values, zip с одним корнем и fallback-аудит. Используй после develop или когда падает гейт test/audit, не доверяя отчёту разработчика.
 ---
 
-# Test a WoW Forever addon
+# Testing: гейты вместо «я проверил»
 
-## Когда использовать
+MCP-first: `waf_validate` → `waf_audit` → `waf_test`. CLI fallback:
+`waf test <run-id> [--strict]`.
 
-- Developer передал аддон.
-- `waf test` упал, нужно разобрать finding.
-- Перед версионированием/релизом.
+## 0. Предусловия
 
-## Команды
+- `waf_run_status` → `stages.develop.status === "passed"`.
+- Аддон лежит в `addons/<Name>/` (или `dir` из `waf_run_status`).
+- Тестировщик не правит код — только отчёт и повторный прогон. Если нужен фикс,
+  верни задачу разработчику с точным файлом/строкой.
 
-```bash
-node pipeline/cli.mjs test <run-id>          # fallback audit + zip
-node pipeline/cli.mjs test <run-id> --strict # warnings = fail
-node pipeline/cli.mjs audit <run-id>
-```
-
-Если установлен `addon-auditor`, используется он; иначе fallback (`audit.mode = "fallback"`).
-
-## Обязательные проверки
-
-| Проверка | Провал |
-|---|---|
-| TOC `Interface: 16001` | аддон не загрузится на Forever |
-| TOC перечисляет все Lua/XML | missing file |
-| Lua 5.1 (luaparse) | синтаксис/запрещённые API |
-| XML well-formed | UI не создастся |
-| SavedVariables + `ADDON_LOADED` | настройки не сохранятся |
-| `issecretvalue` перед арифметикой | ошибка в бою |
-| Realm ID fallback | коллизии ключей |
-| zip: один корень, TOC внутри | установка ломается |
-| версия в TOC = версии релиза | CF отклоняет/путаница |
-
-## Edge cases (ручной чек-лист)
-
-- Первый запуск без SavedVariables.
-- `/reload` и повторный вход.
-- Смена персонажа/реалма.
-- Вход в бой (secret values).
-- Отключённый/включённый аддон.
-- Конфликт с Blizzard UI (нет Lua-ошибок).
-
-## Формат finding
+## 1. Быстрые проверки без записи
 
 ```json
-{"severity":"high","file":"Core.lua","line":42,"problem":"arithmetic on secret value","expected":"guard with issecretvalue"}
+{ "dir": "addons/<Name>" }
 ```
 
-Без «улучшить качество» и без файлов без строки.
+`waf_validate` проверяет:
 
-## Выход
+- TOC: `## Interface: 16001` (или `Interface-Camelot`), `## Version`, объявленные
+  файлы существуют, `## SavedVariables` корректны;
+- Lua: синтаксис Lua 5.1 (luaparse), запрещённые конструкции;
+- XML: well-formed.
 
-`test.json`: `ok`, audit (mode/errors/warnings), package (zip/size/folder), checks, findings. PASS только при 0 errors; warnings осознаны и записаны.
+`waf_audit` — 87 правил addon-auditor (если установлен) или встроенный fallback;
+`mode` в ответе говорит, какой аудит реально отработал.
+
+## 2. Стадия test
+
+```json
+{ "id": "<run-id>", "strict": false }
+```
+
+Что происходит: audit + упаковка zip + проверка, что в zip один корневой каталог
+и TOC внутри содержит `Interface: 16001`. Артефакт: `test.json`, zip в `dist/`.
+
+Гейты: `audit_errors`, `audit_warnings` (при `strict: true`), `package_build`,
+`zip_toc`, `zip_interface`, `zip_layout` (ровно один корневой каталог).
+
+## 3. Что проверить руками (не всё автоматизируется)
+
+- загрузка аддона в игре с `_forever_/Interface/AddOns/`;
+- SavedVariables создаются на первом входе и переживают `/reload`;
+- настройки открываются на Forever и не падают на Retail (аддон должен грузиться
+  там);
+- secret values: UI не сравнивает/не конкатенирует их;
+- пустой realm: сохранённые данные не теряются;
+- защищённые действия не в бою.
+
+Фиксируй шаги и результат в `notes`, но не выдавай это за гейт: источник истины —
+`run.json`.
+
+## 4. Провал гейта
+
+1. Прочитай `test.json.errors` — там `rule`, `file`, `line`, `message`.
+2. Передай разработчику: файл, строка, правило, ожидаемое поведение.
+3. После фикса повтори `waf_test`; не принимай «старый zip тоже сойдёт».
+
+## Запреты
+
+- Не подписывай свой же код (один owner на стадию).
+- Не отключай `strict`, чтобы пройти, — это решение пользователя.
+- Не публикуй zip, не прошедший `waf_test`/`waf_verify`.
+
+## Справочники
+
+- [references/platform.md](references/platform.md) — платформа и правила.
+- [references/tools.md](references/tools.md) — индекс MCP-инструментов.
+- `docs/mcp-contract.json` — схемы аргументов.

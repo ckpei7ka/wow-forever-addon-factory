@@ -1,54 +1,77 @@
 ---
 name: wow-forever-docs
-description: "Maintain the WoW Forever addon factory Obsidian vault: write/refresh the document stage, keep one error note per gate with cause and fix, log per-stage diagnostics, and link runs, addons, releases and errors into one graph. Use after verify, when a run must be documented, when an existing project's vault must be rebuilt, or when a known error/symptom needs an answer."
+description: Веди Obsidian-базу знаний фабрики WoW Forever — заметки о прогонах, аддонах, релизах, ошибках по гейтам и диагностике, с проверкой wiki-ссылок. Используй после падения гейта, для разбора инцидента или когда нужно найти прошлый симптом через waf_search_docs.
 ---
 
-# Document a WoW Forever run (Obsidian vault)
+# Docs: знания, которые не теряются
 
-## Когда использовать
+MCP-first: `waf_document` (пересобрать документацию прогона), `waf_search_docs`
+(найти прошлое решение). CLI fallback: `waf document <run-id>`,
+`waf document --all`, `waf knowledge "<симптом>"`.
 
-- Прогон дошёл до `verify` — нужно зафиксировать результат и опыт.
-- Гейт падал и исправлен — запись должна остаться, чтобы не диагностировать заново.
-- Обновилась фабрика/шаблоны — нужно пересобрать документацию существующих проектов.
-- Нужно найти, почему такой симптом уже возникал.
+## 0. Предусловия
 
-## Команды
+- Vault: `vault/` в корне репозитория (по умолчанию). Другой путь — `vault`.
+- Vault в `.gitignore`: он локальный. Это нормально; не коммить без запроса.
 
-```bash
-node pipeline/cli.mjs document <run-id>
-node pipeline/cli.mjs document --all
-node pipeline/cli.mjs document <run-id> --vault ./vault
-node pipeline/cli.mjs knowledge "zip interface"
-node pipeline/cli.mjs knowledge "audit_errors" --json --limit 5
+## 1. Разбор упавшего гейта
+
+1. `waf_run_status` → найди гейт `ok: false` и его `detail`.
+2. `waf_search_docs` с текстом ошибки (`query`) или
+   `waf knowledge "<симптом>"` — возможно, решение уже есть в
+   `30-Errors`/`40-Diagnostics`.
+3. Если решения нет — после исправления сгенерируй документацию (`waf_document`),
+   чтобы следующая ошибка искалась быстрее.
+
+## 2. Структура vault
+
+| Каталог | Что внутри |
+|---|---|
+| `10-Runs/` | заметка прогона: стадии, гейты, артефакты |
+| `20-Addons/` | аддон: назначение, файлы, версия |
+| `30-Errors/` | `ERR-*` по каждому упавшему гейту: симптом, причина, фикс |
+| `40-Diagnostics/` | справочник диагностики и проверок |
+| `50-Patterns/` | повторяемые решения |
+| `60-Releases/` | релиз: версия, zip, GitHub/CF ссылки |
+
+Заметки связаны wiki-ссылками `[[...]]`; ключевая проверка —
+`links_resolve` (все ссылки ведут на существующие заметки).
+
+## 3. Генерация
+
+```json
+{ "id": "<run-id>", "vault": null }
 ```
 
-`waf run <run-id>` включает `document` последней стадией (`--through document`). Если любая стадия падает, `waf run` сам запускает `document` и записывает сбой в vault, поэтому ошибку не нужно восстанавливать по памяти.
-`waf document --all` проходит по всем прогонам и нужен после изменения контракта связей или публикации новой версии: старый релиз получает ссылку на следующий, Home и индексы — свежие счётчики.
-MCP: `waf_document`, `waf_search_docs`.
+`waf_document` пересобирает заметки прогона, аддона, релиза, ошибок и
+диагностики. Ручные фрагменты вне сгенерированных блоков сохраняются.
+Для всех существующих прогонов: `waf document --all` (CLI).
 
-## Что должно получиться
+Гейты: `vault_ready`, `notes_written`, `diagnostics_logged`, `errors_indexed`,
+`links_resolve`.
 
-| Раздел | Проверка |
-|---|---|
-| `10-Runs/<id>.md` | стадии (последняя — `document passed`), решение, релиз, ошибки, таблица диагностик |
-| `20-Addons/<AddonFolder>.md` | repo, CurseForge, все прогоны, релизы, диагностика, ошибки |
-| `30-Errors/ERR-<stage>-<gate>.md` | причина, исправление, проверка, профилактика, «Связи», «Встречался в» с аддоном/релизом/диагностикой |
-| `40-Diagnostics/<id>-<stage>.md` | `## Связи` (прогон, аддон, релиз, ошибки), гейты, команда, итог, история, «Не повторять» |
-| `60-Releases/<AddonFolder>-<version>.md` | аддон, прогон, предыдущий/следующий релиз, ошибки, диагностика, GitHub/CF/zip, changelog |
-| `Home.md`, `_*.md` | дашборд и индексы обновлены |
+## 4. Ручные заметки
 
-Гейты: `vault_ready`, `notes_written`, `diagnostics_logged`, `errors_indexed`, `links_resolve`.
+- Заголовок — симптом, а не «ошибка».
+- В `30-Errors/ERR-<gate>-<slug>.md` сохраняй: точный текст гейта, `file:line`,
+  команду воспроизведения, фикс и почему он сработал.
+- Ссылайся на прогон и аддон (`[[...]]`), иначе заметка не найдётся.
 
-## Правила
+## 5. Единый источник документации
 
-1. Одна ошибка — одна заметка; новый прогон дописывается в «Встречался в», а не создаёт вторую.
-2. Vault — граф: релиз без ошибок/диагностики и диагностика без прогона считаются дефектом, а не «плоской» раскладкой.
-3. Не редактировать блок `<!-- waf:start --> … <!-- waf:end -->` — только текст вокруг или `50-Patterns/`.
-4. Новый гейт без записи в `ERROR_CATALOG` — дефект: добавить причину/исправление и прогнать `npm test`.
-5. Не переименовывать сгенерированные заметки без обновления ссылок.
-6. Перед повторной диагностикой — `waf knowledge`; `observed` значит «уже исправлено, не повторять без изменения артефактов», `open` — «падает сейчас».
-7. После ручного переноса/переименования — `waf document --all` и проверка `links_resolve`.
+`waf docs sync` генерирует `docs/mcp-tools.md`, `docs/mcp-contract.json` и
+`references/` в скиллах из кода. Новая ручная правка таблицы инструментов
+бессмысленна — правь `core/forever.mjs`/`mcp-server/server.mjs` и запускай sync.
+`waf docs check` падает при дрейфе.
 
-## Критерий успеха
+## Запреты
 
-`waf document` PASS, `links_resolve` PASS, у каждого упавшего гейта есть объяснение, а из релиза и диагностики можно перейти к связанным ошибкам и прогону; следующий агент не повторяет уже пройденную диагностику.
+- Не переписывай `run.json`/`analysis.json` через заметки.
+- Не дублируй правила платформы в заметках — ссылайся на
+  [references/platform.md](references/platform.md).
+- Не удаляй `ERR-*` заметки: они — история гейтов.
+
+## Справочники
+
+- [references/platform.md](references/platform.md) — платформа и правила.
+- [references/tools.md](references/tools.md) — индекс MCP-инструментов.

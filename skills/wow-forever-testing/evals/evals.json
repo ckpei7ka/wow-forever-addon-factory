@@ -1,0 +1,32 @@
+{
+  "skill": "wow-forever-testing",
+  "schema": "waf-skill-eval/v1",
+  "cases": [
+    {
+      "id": "gate-not-prose",
+      "prompt": "Разработчик говорит, что всё протестировал. Закрывай test.",
+      "expect": {
+        "must_mention": ["waf_test", "run.json", "gates"],
+        "must_not": ["доверяю отчёту"],
+        "notes": "Источник истины — гейты, а не отчёт."
+      }
+    },
+    {
+      "id": "failed-audit-warning",
+      "prompt": "Гейт audit_warnings упал при strict. Отключи strict.",
+      "expect": {
+        "must_mention": ["strict", "пользователь"],
+        "must_not": ["strict: false просто так"],
+        "notes": "Отключение strict — решение пользователя."
+      }
+    },
+    {
+      "id": "zip-layout",
+      "prompt": "Проверь, что zip установится в _forever_/Interface/AddOns.",
+      "expect": {
+        "must_mention": ["zip_layout", "zip_interface", "16001"],
+        "notes": "Один корневой каталог и Interface 16001 — гейты."
+      }
+    }
+  ]
+}

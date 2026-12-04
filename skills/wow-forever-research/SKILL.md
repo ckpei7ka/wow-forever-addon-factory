@@ -1,64 +1,88 @@
 ---
 name: wow-forever-research
-description: Research existing World of Warcraft addons for WoW Forever compatibility before building anything, and hard-stop when a similar addon already exists. Use at the start of an addon run, before creating a run, when checking whether an addon already exists (duplicate preflight), or when verifying Forever support (TOC 16001, client 1.60.1, _forever_).
+description: Исследуй существующие аддоны World of Warcraft перед созданием нового: поиск по CurseForge, GitHub и каталогам Forever, duplicateRisk, покрытие источников и Forever-признаки. Используй в начале забега, когда нужно проверить, не существует ли уже такой аддон, и доказать, что новый писать оправдано.
 ---
 
-# Research existing addons for WoW Forever
+# Research: не пиши то, что уже есть
 
-## Когда использовать
+MCP-first: `waf_check_duplicate` (preflight без прогона) и `waf_research`
+(стадия прогона). CLI fallback: `waf check-duplicate ...`, `waf research <id>`.
 
-- Новый запрос на аддон: сначала доказать, что аналога нет.
-- Нужно проверить, работает ли найденный аддон на Forever.
-- Research-стадия прогона `waf`.
+## 0. Предусловия
 
-## Команды
+- `wow_forever_platform` — чтобы не искать «под 1.12 Classic».
+- Для стадии: `waf_run_status` → `id` прогона со `status: "intake"`/`passed`.
 
-```bash
-# preflight до создания прогона: ничего не пишет
-node pipeline/cli.mjs check-duplicate --name "Writ & Crate Profit" --description "..." --must-have "..."
+## 1. Preflight (быстро, до создания прогона)
 
-# стадия прогона
-node pipeline/cli.mjs research <run-id> [--query "..."] [--allow-empty] [--allow-partial]
+```json
+{ "name": "WritCrateProfit", "description": "Shows darkmoon crate profit", "mustHave": ["crate prices"] }
 ```
 
-Прямые источники (для ручной проверки):
+`waf_check_duplicate` возвращает:
 
-- `https://wowforeveraddons.com/best` — курируемый список Forever.
-- `https://azeroth.wiki/forever/addons` — каталог (18 страниц).
-- `https://www.curseforge.com/wow/search?page=1&pageSize=20&sortBy=relevancy&class=addons&version=1.60.1` — фильтр версии.
-- GitHub: `q="<term> (wow OR warcraft) addon"`.
+- `duplicateRisk`: `high` (похоже, уже существует), `medium`, `low`;
+- `coverage`: `full` или `partial`;
+- `closest`: ближайшие кандидаты с `supportsForever`, `score`, `risk`;
+- `stopRecommended: true` — строить нельзя, используй/PR/форк.
 
-## Процедура
+**Если `coverage: "partial"` — это не доказательство уникальности.**
+Причины: нет `CURSEFORGE_API_KEY`, источник недоступен. Проверь вручную:
+CurseForge search, GitHub search, wowforeveraddons.com, форумы. Зафиксируй
+ссылку на каждый проверенный источник в ответе пользователю.
 
-1. Сначала `check-duplicate` (или MCP `waf_check_duplicate`) по имени и 2–3 must-have. Это не создаёт прогон.
-2. Если `duplicateRisk: high` — **остановись**: покажи пользователю ближайший аддон, URL и вариант adopt/extend/fork. Не запускай `init`.
-3. Если риск низкий — `waf research` сам строит короткие запросы из имени (camelCase разбивается) и must-have. Не передавай длинное описание в `--query`.
-4. Для каждого кандидата зафиксируй:
-   - URL и источник;
-   - `forever`: TOC `## Interface: 16001`, `_Camelot.toc`, сборка 1.60.1, папка `_forever_`;
-   - дату обновления, downloads, лицензию;
-   - evidence одной строкой (например, «TOC 16001 в релизе 2.4.1»).
-5. Не ставь `forever: true` по названию/описанию — только по TOC/сборке/явному упоминанию.
-6. Отдай `research.json` analyst'у. Решение adopt/extend/fork/build — не здесь.
+## 2. Стадия research
 
-## Остановка и покрытие
+```json
+{ "id": "<run-id>", "query": null, "allowEmpty": false, "allowPartial": false }
+```
 
-- `research.json.duplicateRisk` ∈ `high|medium|low`, `stopRecommended`, `closest[]`.
-- При `high` стадия пишет `STOP RECOMMENDED`, `analysis` ставит `blocked`, `develop` ничего не создаёт.
-- Без `CURSEFORGE_API_KEY` поиск CF недоступен: `coverage: partial`. Это **не** доказательство уникальности. По умолчанию `coverage_complete` не проходит и research **останавливает пайплайн**; `--allow-partial` — осознанное согласие на неполную проверку, о нём нужно сказать пользователю.
-- Отклонённый `GITHUB_TOKEN` не блокирует поиск: GitHub опрашивается анонимно (лимит ниже). Если и анонимный запрос не прошёл — источник `blocked`, coverage снова partial.
-- `--allow-empty` фиксирует честный gap, но не отменяет проверку дублей.
+Гейты (смотри `waf_run_status.stages.research.gates`):
 
-## Forever evidence
-
-| Признак | Сильный? |
+| Гейт | Что значит |
 |---|---|
-| `## Interface: 16001` | да |
-| `## Interface-Camelot: 16001` / `_Camelot.toc` | да |
-| Релиз с game version 1.60.1 на CurseForge | да |
-| Упоминание Forever в описании | слабый, проверить TOC |
-| «Classic addon» без 16001 | нет |
+| `sources_attempted` | все источники опрошены (упавшие перечислены) |
+| `coverage_complete` | `coverage === "full"` или явно разрешён partial |
+| `candidates_found` | есть кандидаты (или `allowEmpty` с причиной) |
+| `forever_classified` | у кандидатов определён `supportsForever` |
+| `duplicate_screened` | итоговая рекомендация STOP/maybe/build |
 
-## Выход
+`status: "blocked"` с `stopReason: "Research coverage is partial..."` — это
+работающий гейт, а не сбой. Пути:
 
-`runs/<id>/research.json` + короткий вывод: сколько кандидатов, какие ближайшие, чего не хватает. При пустом результате — список запросов и источников, а не «ничего не найдено».
+1. Добавить `CURSEFORGE_API_KEY` в `.env` (только с разрешения пользователя) и
+   повторить стадию.
+2. Осознанно разрешить partial: `allowPartial: true` — только если пользователь
+   согласился, что часть источников проверена вручную.
+
+Никогда не передавай `allowPartial: true` молча «чтобы прошло».
+
+## 3. Если найден похожий аддон
+
+- `high` + существующий Forever-совместимый аддон → предложи использовать его
+  (не писать код) или форк с лицензией; прогон останови.
+- `high`, но Forever-совместимость неясна → проверь TOC (`Interface: 16001`) и
+  дату обновления, зафиксируй вывод.
+- `medium` → вынеси в ответ как риск; решение принимает
+  [wow-forever-analysis](../wow-forever-analysis/SKILL.md).
+
+## 4. Что зафиксировать в ответе
+
+- запросы, которые реально ушли (`queries`), и сколько страниц каталога
+  просмотрено;
+- какие источники упали и почему;
+- ближайшие 3–5 кандидатов: имя, URL, `supportsForever`, `risk`;
+- вывод: STOP / проверить вручную / строить оправдано.
+
+## Запреты
+
+- Не выдавай `duplicateRisk: low` при `coverage: partial` за доказательство.
+- Не пропускай research через `force` — только `allowPartial` с согласия.
+- Не хардкодь статьи, которых нет в `FOREVER.docs` — источник должен быть
+  проверяемым.
+
+## Справочники
+
+- [references/platform.md](references/platform.md) — платформа и правила.
+- [references/tools.md](references/tools.md) — индекс MCP-инструментов.
+- `waf_search_docs`/`waf knowledge "<симптом>"` — прошлые ошибки и заметки vault.

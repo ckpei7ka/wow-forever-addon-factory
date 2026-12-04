@@ -28,10 +28,10 @@ intake -> research -> analysis -> develop -> test -> version -> deploy -> verify
 |---|---|---|
 | Детерминированное ядро | `core/` | TOC, Lua 5.1, XML, упаковка, semver, GitHub API, CurseForge API, ресёрч, аудит, состояние прогона |
 | Pipeline CLI (`waf`) | `pipeline/` | Стадии, гейты, артефакты, команды для человека и агентов |
-| MCP-сервер | `mcp-server/server.mjs` | 23 stdio-инструмента: ресёрч, разработка, тест, деплой, документация, маршрутизация моделей |
+| MCP-сервер | `mcp-server/server.mjs` | 24 stdio-инструмента с title, annotations и валидацией схем: ресёрч, разработка, тест, деплой, документация, маршрутизация моделей, проверка скиллов |
 | Шаблон аддона | `templates/addon/` | TOC 16001, Lua-каркас, `.pkgmeta`, CI и release workflow |
 | Агенты | `agents/` | Роли, зоны ответственности, handoff |
-| Скиллы | `skills/` | Пошаговые инструкции по стадиям |
+| Скиллы | `skills/` | MCP-first инструкции по стадиям с references/evals; `waf skills check` ловит дрейф установленных копий |
 | Obsidian-vault | `vault/` (генерируется) | Связанный граф прогонов, аддонов, релизов, диагностики и ошибок гейтов |
 | Документация | `docs/` | Платформа, пайплайн, GitHub Actions, CurseForge, MCP, модели, ADR |
 
@@ -95,7 +95,7 @@ waf status <run-id>         # run.json как JSON
 waf next <run-id>           # следующая стадия и точная команда
 waf doctor                  # окружение и готовность токенов
 waf platform                # константы и правила Forever
-npm test                    # node:test (32 теста)
+npm test                    # node:test (45 тестов)
 npm run agents -- matrix    # роли -> provider/model
 ```
 
@@ -138,13 +138,13 @@ npm run agents -- matrix    # роли -> provider/model
 
 ## MCP-сервер
 
-Сервер — тонкий stdio-транспорт над теми же стадиями, что и CLI. Возвращает JSON и не исполняет произвольный код.
+Сервер — stdio-транспорт над теми же стадиями, что и CLI. Возвращает JSON, не исполняет произвольный код; аргументы проверяются по inputSchema, запись ограничена путями фабрики (`WAF_ALLOWED_ROOTS`).
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (24 tools)"
 ```
 
-Регистрация в `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (полный пример — в [docs/mcp-tools.md](docs/mcp-tools.md)):
+Регистрация в `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (полный пример — в [docs/mcp-setup.md](docs/mcp-setup.md)):
 
 ```yaml
 - insert:
@@ -217,7 +217,7 @@ node core/agent-models.mjs check --ollama
 ## Тесты и CI
 
 ```bash
-npm test          # node:test, 23 теста, сеть не нужна
+npm test          # node:test, 45 тестов, сеть не нужна
 npm run test:ci   # тот же набор для CI
 ```
 
@@ -247,6 +247,8 @@ wow-addon-factory/
 - [Пайплайн и гейты](docs/pipeline.md)
 - [Платформа WoW Forever](docs/forever-platform.md)
 - [MCP-инструменты](docs/mcp-tools.md)
+- [Подключение MCP](docs/mcp-setup.md)
+- [Changelog](CHANGELOG.md)
 - [GitHub Actions](docs/github-actions.md)
 - [CurseForge](docs/curseforge.md)
 - [Агенты и handoff](docs/agent-roles.md)
@@ -260,6 +262,8 @@ wow-addon-factory/
 - Live-публикация в GitHub/CurseForge требует ваших токенов и реального project id; в свежем клоне проверен dry-run.
 - CurseForge без API-ключа даёт 0 кандидатов и помечает источник как `blocked`, а не молча пустой список.
 - Некоторые окружения запрещают дочерние процессы. Публикация в GitHub поэтому идёт через HTTPS Git Data API; локальный `git` нужен только для changelog/тегов и безопасно деградирует.
+- `waf skills install` пишет в `$DSH_HOME/skills`; под sandbox только с workspace нужен явный доступ, иначе `waf skills check` показывает дрейф.
+- `evals/evals.json` фиксирует ожидаемые первый инструмент и обязательные шаги, но оценки проверяются вручную — автотеста скоринга пока нет.
 
 ## Участие
 

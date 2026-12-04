@@ -28,7 +28,7 @@ Die meisten Generatoren enden bei „hier ist eine Lua-Datei“. Hier ist ein Ad
 |---|---|---|
 | Deterministischer Kern | `core/` | TOC, Lua 5.1, XML, Packaging, Semver, GitHub-API, CurseForge-API, Recherche, Audit, Run-Status |
 | Pipeline-CLI (`waf`) | `pipeline/` | Stages, Gates, Artefakte, Befehle für Menschen und Agenten |
-| MCP-Server | `mcp-server/server.mjs` | 23 stdio-Tools: Recherche, Entwicklung, Test, Deployment, Dokumentation, Modell-Routing |
+| MCP-Server | `mcp-server/server.mjs` | 24 stdio-Tools: Recherche, Entwicklung, Test, Deployment, Dokumentation, Modell-Routing |
 | Addon-Vorlage | `templates/addon/` | TOC 16001, Lua-Gerüst, `.pkgmeta`, CI und Release-Workflow |
 | Agenten | `agents/` | Rollen, Verantwortungsgrenzen, Übergabe |
 | Skills | `skills/` | Schritt-für-Schritt-Anweisungen je Stage |
@@ -141,7 +141,7 @@ Der Kern erzwingt sie; Details in [docs/forever-platform.md](docs/forever-platfo
 Der Server ist ein dünner stdio-Transport über denselben Stages wie die CLI. Er liefert JSON und führt keinen beliebigen Code aus.
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (24 tools)"
 ```
 
 Registrierung in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (vollständiges Beispiel in [docs/mcp-tools.md](docs/mcp-tools.md)):

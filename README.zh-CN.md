@@ -141,7 +141,7 @@ npm run agents -- matrix    # 角色 -> provider/model
 服务器是同一套阶段之上的轻量 stdio 传输层，返回 JSON，不执行任意代码。
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (24 tools)"
 ```
 
 在 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中注册（完整片段见 [docs/mcp-tools.md](docs/mcp-tools.md)）：

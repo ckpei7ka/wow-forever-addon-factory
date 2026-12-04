@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -10,15 +11,28 @@ import { FOREVER, FOREVER_RULES } from "../core/forever.mjs";
 import { publishRepo } from "../core/github.mjs";
 import { searchKnowledge } from "../core/knowledge.mjs";
 import { lintLuaDir, validateXmlDir } from "../core/lua.mjs";
+import { assertArguments } from "../core/mcp-validation.mjs";
 import { packageAddon } from "../core/package.mjs";
 import { finishStage, listRuns, loadRun, newRun, saveRun, STAGE_META, STAGES, summary } from "../core/run.mjs";
+import { assertWritablePath } from "../core/safety.mjs";
+import { checkSkills } from "../core/skills.mjs";
 import { parseAddonDir } from "../core/toc.mjs";
 import { researchExistingAddons } from "../core/research.mjs";
 import { ROOT, loadEnv, slugify } from "../core/util.mjs";
 import { bumpSemver, prependChangelog, setVersionInTocs } from "../core/version.mjs";
 import { runStage } from "../pipeline/stages.mjs";
 
-const SERVER_INFO = { name: "wow-addon-factory", version: "0.1.0" };
+const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+export const SERVER_INFO = { name: "wow-addon-factory", version: packageJson.version };
+
+const INSTRUCTIONS = [
+  "Wow Forever addon factory: a deterministic pipeline (intake→research→analysis→develop→test→version→deploy→verify→document) backed by gates stored in run.json.",
+  "Start with wow_forever_platform for the platform contract, then waf_init_run, then run stages in order. The gates in waf_run_status are the source of truth; do not trust prose reports that claim a stage passed.",
+  "Research-first: waf_research must pass with full coverage before waf_analyze can justify waf_develop. Partial coverage (for example no CURSEFORGE_API_KEY) blocks by design; do not bypass it.",
+  "Live publishing (waf_publish_github, waf_publish_curseforge, waf_deploy_stage with live=true) requires explicit human confirmation: pass confirmLive=true only after the user approved, and keep the dry-run default otherwise.",
+  "Before following a skill by hand, call waf_skills_check; installed skills can drift from the repository copy, and `waf skills install --force` repairs them.",
+].join("\n");
 
 export const TOOLS = [
   {
@@ -325,7 +339,80 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "waf_skills_check",
+    description: "Compare the skills in this checkout with the skills installed in DSH (default ~/.dsh/skills): report missing, drifted and managed skills. Run before following a skill by hand; the CLI command `waf skills install --force` repairs drift.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        dest: { type: "string", description: "Skills directory to compare (default ~/.dsh/skills)" },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
+
+const TOOL_TITLES = {
+  wow_forever_platform: "Platform contract",
+  waf_init_run: "Create run",
+  waf_list_runs: "List runs",
+  waf_run_status: "Run status",
+  waf_next_step: "Next stage",
+  waf_research: "Research existing addons",
+  waf_check_duplicate: "Duplicate preflight",
+  waf_analyze: "Analyze candidates",
+  waf_develop: "Scaffold addon",
+  waf_validate: "Validate addon files",
+  waf_audit: "Audit addon",
+  waf_test: "Test and package",
+  waf_package: "Package release",
+  waf_bump_version: "Bump version",
+  waf_version_stage: "Version stage",
+  waf_publish_github: "Publish to GitHub",
+  waf_publish_curseforge: "Publish to CurseForge",
+  waf_deploy_stage: "Deploy stage",
+  waf_verify: "Verify release",
+  waf_document: "Document in vault",
+  waf_search_docs: "Search knowledge base",
+  waf_run_stage: "Run any stage",
+  waf_agent_route: "Model routing",
+  waf_skills_check: "Check installed skills",
+};
+
+const TOOL_ANNOTATIONS = {
+  wow_forever_platform: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_init_run: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  waf_list_runs: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_run_status: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_next_step: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_research: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  waf_check_duplicate: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  waf_analyze: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  waf_develop: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  waf_validate: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_audit: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_test: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_package: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_bump_version: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  waf_version_stage: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  waf_publish_github: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  waf_publish_curseforge: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  waf_deploy_stage: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  waf_verify: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  waf_document: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_search_docs: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_run_stage: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  waf_agent_route: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  waf_skills_check: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+};
+
+for (const tool of TOOLS) {
+  const title = TOOL_TITLES[tool.name];
+  const annotations = TOOL_ANNOTATIONS[tool.name];
+  if (!title || !annotations) throw new Error(`Missing title or annotations for tool ${tool.name}`);
+  tool.title = title;
+  tool.annotations = annotations;
+}
 
 function text(value) {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
@@ -349,6 +436,9 @@ function flagsFrom(args) {
 }
 
 export async function handle(name, args = {}) {
+  const tool = TOOLS.find((item) => item.name === name);
+  if (!tool) throw new Error(`Unknown tool: ${name}`);
+  assertArguments(tool, args);
   if (name === "wow_forever_platform") {
     return { platform: FOREVER, rules: FOREVER_RULES, stages: STAGES, stageMeta: STAGE_META, root: ROOT };
   }
@@ -407,6 +497,9 @@ export async function handle(name, args = {}) {
       spawnArgs: spawnArgs(config, args.role, options),
     };
   }
+  if (name === "waf_skills_check") {
+    return checkSkills({ dest: args.dest ? path.resolve(args.dest) : undefined });
+  }
   if (name === "waf_validate") {
     const target = path.resolve(args.dir);
     const validation = await parseAddonDir(target, { profile: "forever" });
@@ -423,10 +516,9 @@ export async function handle(name, args = {}) {
   }
   if (name === "waf_audit") return auditAddon(path.resolve(args.dir));
   if (name === "waf_package") {
-    const report = await packageAddon(path.resolve(args.dir), {
-      outDir: args.outDir ? path.resolve(args.outDir) : undefined,
-      version: args.version,
-    });
+    const dir = assertWritablePath(args.dir, "dir");
+    const outDir = args.outDir ? assertWritablePath(args.outDir, "outDir") : undefined;
+    const report = await packageAddon(dir, { outDir, version: args.version });
     return {
       ok: report.ok,
       zipPath: report.zipPath,
@@ -439,7 +531,7 @@ export async function handle(name, args = {}) {
     };
   }
   if (name === "waf_bump_version") {
-    const target = path.resolve(args.dir);
+    const target = assertWritablePath(args.dir, "dir");
     const validation = await parseAddonDir(target, { profile: "forever" });
     const current = validation.meta?.version ?? "0.0.0";
     const next = asString(args.set, args.set ? String(args.set) : bumpSemver(current, args.bump ?? "patch"));
@@ -487,7 +579,10 @@ export async function handle(name, args = {}) {
     });
   }
   if (name === "waf_verify") return runStage(args.id, "verify", {});
-  if (name === "waf_document") return runStage(args.id, "document", { vault: args.vault });
+  if (name === "waf_document") {
+    const vault = args.vault ? assertWritablePath(args.vault, "vault") : undefined;
+    return runStage(args.id, "document", { vault });
+  }
   if (name === "waf_search_docs") {
     const results = await searchKnowledge(args.query, { limit: args.limit, vaultDir: args.vault });
     return { query: args.query, results };
@@ -559,14 +654,15 @@ export async function handle(name, args = {}) {
     if (args.stage === "deploy" && args.flags?.live && args.flags?.confirmLive !== true) {
       throw new Error("Live deploy requires flags.confirmLive=true");
     }
+    if (args.flags?.vault) assertWritablePath(args.flags.vault, "flags.vault");
+    if (args.flags?.outDir) assertWritablePath(args.flags.outDir, "flags.outDir");
     return runStage(args.id, args.stage, flagsFrom(args));
   }
-  throw new Error(`Unknown tool: ${name}`);
 }
 
 async function main() {
   loadEnv();
-  const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
+  const server = new Server(SERVER_INFO, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;

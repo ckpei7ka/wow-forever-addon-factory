@@ -1,59 +1,69 @@
 ---
 name: wow-forever-analysis
-description: Analyze existing WoW addons found by research and decide adopt, extend, fork, or build for WoW Forever, hard-stopping the pipeline when a similar addon already exists. Use after research, when comparing candidates, estimating requirement coverage, when analysis is blocked, or when recording a reasoned build override.
+description: Проанализируй кандидатов, найденных research, и реши для WoW Forever — использовать существующий аддон, расширять PR, форкнуть или писать новый. Используй после research, когда нужно оценить покрытие требований, риски дублирования и зафиксировать решение adopt/extend/fork/build в analysis.json.
 ---
 
-# Analyze candidates and choose a strategy
+# Analysis: adopt / extend / fork / build
 
-## Когда использовать
+MCP-first: `waf_analyze` после прошедшего research. CLI fallback:
+`waf analysis <run-id> [--build --reason "..."]`.
 
-- Есть `research.json`, нужно решение.
-- Кандидат «почти подходит», нужно понять, форкать или писать.
-- Пользователь просит новое, несмотря на найденный аналог.
+## 0. Предусловия
 
-## Команды
+- `waf_run_status` → `stages.research.status === "passed"`;
+  `coverage === "full"` (или пользователь явно разрешил partial).
+- Прочитай `research.json`: кандидаты, `closest`, `duplicateRisk`,
+  `supportsForever` у каждого.
 
-```bash
-node pipeline/cli.mjs analysis <run-id>
-node pipeline/cli.mjs analysis <run-id> --build --reason "почему это не дубль"   # явный override
+## 1. Решение
+
+| Решение | Когда | Что дальше |
+|---|---|---|
+| `adopt` | существующий аддон закрывает требование, Forever-совместим | код не пишем; прогон `blocked` |
+| `extend` | почти закрывает, но нет 1–2 фич | PR/модуль к существующему |
+| `fork` | хорошая база, но нужна своя логика/лицензия | форк с атрибуцией и лицензией |
+| `build` | дублей нет, покрытие < порога | новый аддон |
+
+Правило: `build` требует либо `duplicateRisk === "low"` и отсутствия близких
+кандидатов, либо явного override.
+
+## 2. Override
+
+```json
+{ "id": "<run-id>", "forceBuild": true, "reason": "Существующий аддон платный и не обновлялся с 2024; наша версия бесплатна и поддерживает TOC 16001" }
 ```
 
-## Порог решения
+`forceBuild` без `reason` невалиден. Причина попадает в `run.json` и должна
+объяснять, почему adopt/extend/fork не подходят.
 
-| Условие | Решение |
-|---|---|
-| Forever + coverage ≥ 0.7 + не заброшен | `adopt` |
-| Forever + coverage ≥ 0.35 | `extend` (PR/модуль) |
-| coverage ≥ 0.5, или ≥ 0.3 при downloads > 50k | `fork` |
-| иначе | `build` |
+## 3. Гейты analysis
 
-Coverage — доля must-have, реально покрытых. Считай по функциям, а не по описанию.
+Смотри `waf_run_status.stages.analysis.gates`:
 
-## Жёсткая остановка
+- `decision` — одно из `adopt|extend|fork|build`;
+- `duplicate_risk` — не `high` без override;
+- `forever_evidence` — у выбранного/найденного аддона подтверждена поддержка
+  Forever (TOC 16001) или явно записано, что её нет;
+- `override_reason` — есть, если был override.
 
-- `adopt`/`extend`/`fork` → `blocked`, `no_existing_addon` FAIL, develop ничего не создаёт.
-- `duplicateRisk: high` без валидного override → тоже `blocked`.
-- `--build` без `--reason` → override невалиден, пайплайн стоит. С причиной — решение `build` разрешено и записано в `analysis.json.override`.
-- `blocked` — это не `failed`: исправлять нечего, нужно принять продуктовое решение (взять/PR/форк или обосновать новое).
-- Не перезапускай `analysis` с `--build` «чтобы прошло»: причина должна быть настоящей и понятной пользователю.
+`status: "blocked"` — нормальный исход, если найден дубль. Не обходи:
+переходи к использованию/PR/форку.
 
-## Процедура
+## 4. Что зафиксировать
 
-1. Разбей must-have на проверяемые пункты.
-2. Сверь `research.json.duplicateRisk` и `closest`: имя весит больше, чем prose-описание must-have.
-3. Для каждого кандидата: покрытие, Forever, свежесть (<120 дней active, <400 stale), лицензия, зависимости, размер.
-4. Запиши риски: несовместимая лицензия, отсутствие API, тяжёлые библиотеки, сломанный UI, отсутствие поддержки.
-5. Для `fork`/`extend` укажи, что берём и что меняем; для `adopt` — как использовать.
-6. Для `build` — rationale «почему не X» и что именно делаем.
-7. Проверь `analysis.json`: decision, primary, coverage, duplicateRisk, override, rationale, risks, nextAction.
+- выбранное решение и почему именно оно;
+- какие требования закрыты существующим кодом, какие придётся дописать;
+- риски: лицензия, заброшенность, токсичность API, отсутствие Forever;
+- если `build` — план файлов и 3–5 шагов реализации.
 
-## Запрещено
+## Запреты
 
-- Завышать coverage без evidence.
-- Игнорировать GPL/несовместимую лицензию при форке.
-- Менять must-have под найденный аддон.
-- Оставлять `decision: build` без объяснения, почему существующее не подходит.
+- Не выбирай `build`, потому что «проще написать своё».
+- Не подгоняй порог риска под желаемый результат — он в `core/research.mjs`.
+- Не начинай develop: это делает [wow-forever-addon-dev](../wow-forever-addon-dev/SKILL.md).
 
-## Выход
+## Справочники
 
-`analysis.json` с однозначным решением; handoff developer'у содержит must-have, ограничения и открытые вопросы.
+- [references/platform.md](references/platform.md) — платформа и правила.
+- [references/tools.md](references/tools.md) — индекс MCP-инструментов.
+- `docs/mcp-contract.json` — схемы аргументов.

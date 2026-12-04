@@ -1,56 +1,85 @@
 ---
 name: wow-forever-deploy
-description: "Deploy a WoW Forever addon to GitHub and CurseForge: dry-run checks, Git Data API publish, tags/releases, first manual upload, live CurseForge upload, and post-deploy verification. Use when publishing or when a deploy gate fails."
+description: Опубликуй аддон World of Warcraft: Forever в GitHub и CurseForge — dry-run проверки, Git Data API, теги и релизы, ручная первая загрузка CurseForge, live-upload только после подтверждения человека и пост-проверка. Используй, когда тесты и версия прошли, а также при разборе упавшего deploy-гейта.
 ---
 
-# Deploy to GitHub and CurseForge
+# Deploy: GitHub + CurseForge
 
-## Когда использовать
+MCP-first: `waf_deploy_stage` (общая стадия), `waf_publish_github`,
+`waf_publish_curseforge`. CLI fallback: `waf deploy <run-id> [--live]`.
 
-- Релиз готов, нужен GitHub repo/release.
-- Нужно загрузить zip в CurseForge.
-- `waf deploy`/`waf verify` упал.
+## 0. Предусловия
 
-## Команды
+- `waf_run_status` → `stages.version.status === "passed"`, `deploy` ещё не `passed`.
+- `waf_test` пересобрал zip на текущей версии; знаешь `zipPath`.
+- Репозиторий аддона: `waf_run_status.addon.repo` (например `ckpei7ka/writcrateprofit`).
+- Токены только из env: `GITHUB_TOKEN`, `CF_API_TOKEN`, `WAGO_API_TOKEN`.
+  Значения не печатать и не коммитить `.env`.
 
-```bash
-node pipeline/cli.mjs deploy <run-id> --owner <github> --curse-id <id>          # dry-run
-node pipeline/cli.mjs deploy <run-id> --owner <github> --curse-id <id> --live   # после подтверждения
-node pipeline/cli.mjs verify <run-id>
+## 1. Dry-run (всегда сначала)
+
+```json
+{ "id": "<run-id>", "owner": null, "repo": null, "curseId": null, "tag": null, "live": false }
 ```
 
-MCP: `waf_publish_github`, `waf_publish_curseforge`, `waf_deploy_stage` (`confirmLive: true` только с разрешения).
+`waf_deploy_stage` в dry-run проверяет наличие zip, GitHub-доступность и
+CurseForge-метаданные, но ничего не публикует. Гейты: `zip`, `github`,
+`curseforge`, `tag`, `live_confirmed`.
 
-## GitHub
+## 2. GitHub
 
-- Публикация через Git Data API: blobs → tree → commit → ref. Локальный `git push` не нужен.
-- Нужен `GITHUB_TOKEN` с `repo` (или fine-grained: Contents + Administration).
-- Dry-run без токена возвращает `ok` и `configured: false` — это не live-успех.
-- Тег `v<version>` и release создаются после успешного push.
+Dry-run:
 
-## CurseForge
+```json
+{ "dir": "addons/<Name>", "owner": "ckpei7ka", "name": "<repo>", "description": "...", "private": false, "dryRun": true }
+```
 
-1. Проект: World of Warcraft → Class Addons; ID из About Project.
-2. Токен: authors.curseforge.com/#/settings/api-tokens → `CF_API_TOKEN`.
-3. **Первый файл — вручную** в dashboard, тип Release; после модерации — автоматизация.
-4. Forever: `gameVersionTypeId = 88568`, версия `1.60.1`; не путать с TOC `16001`.
-5. Upload: `POST /api/projects/{id}/upload-file`, multipart `metadata` + `file`.
-6. Проверь ответ `{"id": fileId}` и страницу проекта, а не только HTTP 200.
+Live — только после явного подтверждения пользователя:
 
-## Проверки перед live
+```json
+{ "dir": "addons/<Name>", "owner": "ckpei7ka", "name": "<repo>", "description": "...", "private": false, "dryRun": false }
+```
 
-- [ ] `test` и `version` PASS.
-- [ ] zip: один корень, TOC 16001, версия совпадает.
-- [ ] `GITHUB_TOKEN`, `CF_API_TOKEN`, project ID на месте.
-- [ ] Первый файл CF уже загружен вручную.
-- [ ] Пользователь явно подтвердил live.
+Публикация идёт через Git Data API по HTTPS (без `git push`), поэтому работает и
+в песочнице. Тег и релиз ставит стадия deploy (`tag`).
 
-## Откат
+## 3. CurseForge
 
-- GitHub: удалить release/тег, force-update ref на предыдущий commit.
-- CurseForge: файл не удалить API — скрыть/пометить; загрузить исправленный с новым version.
-- Записать, что именно сломалось, в `deploy.json`.
+1. **Первая загрузка проекта — вручную** на curseforge.com; в пайплайне:
+   `firstUploadManual: true`, затем после загрузки `manualUploadConfirmed: true`.
+2. Дальше upload можно автоматизировать:
 
-## Выход
+```json
+{ "projectId": "123456", "zipPath": "dist/<Name>-x.y.z.zip", "dryRun": false, "confirmLive": true, "changelog": "...", "releaseType": "release" }
+```
 
-`deploy.json` (github, curseforge, tag, release, manualUploadRequired, blockers) + `verify.json` PASS + URL/fileId для пользователя.
+`dryRun: false` без `confirmLive: true` инструмент отклоняет. Без токена —
+только dry-run; не пытайся «обойти» отсутствие ключа.
+
+## 4. Verify
+
+`waf_verify` проверяет zip (наличие, `Interface: 16001`, установочный layout) и
+состояние GitHub/CurseForge. Гейты: `zip_present`, `zip_interface`,
+`zip_installable`, `github_reachable`, `curseforge_tracked`. Для live-деплоя
+все должны быть PASS.
+
+## 5. Что зафиксировать
+
+- URL репозитория и тега/релиза;
+- CurseForge project URL и id файла;
+- sha256 загруженного zip;
+- кто именно подтвердил live-действие (пользователь) и когда.
+
+## Запреты
+
+- **Никогда** `live: true`/`confirmLive: true` без явного подтверждения человека в
+  этом диалоге.
+- Не публикуй zip, не прошедший `waf_test` и `waf_verify`.
+- Не коммить токены, `.env`, `dist/` с секретами.
+- Не аппруви сам свой деплой (один owner на стадию).
+
+## Справочники
+
+- [references/platform.md](references/platform.md) — платформа и правила.
+- [references/tools.md](references/tools.md) — индекс MCP-инструментов.
+- `docs/curseforge.md`, `docs/github-actions.md` — ограничения площадок.

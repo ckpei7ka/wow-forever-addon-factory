@@ -18,7 +18,7 @@ flowchart TB
 
   subgraph Interfaces
     CLI[pipeline/cli.mjs<br/>waf]
-    MCP[mcp-server/server.mjs<br/>23 tools]
+    MCP[mcp-server/server.mjs<br/>24 tools]
   end
 
   subgraph Orchestration
@@ -80,6 +80,9 @@ flowchart TB
 | `scaffold.mjs` | шаблон → аддон | `scaffoldAddon` |
 | `knowledge.mjs` | генерация Obsidian-vault и поиск по ошибкам | `writeDocumentation`, `searchKnowledge`, `collectFailures`, `ERROR_CATALOG` |
 | `run.mjs` | состояние прогона и гейты | `newRun`, `startStage`, `finishStage`, `gate` |
+| `mcp-validation.mjs` | проверка аргументов по inputSchema | `validateArguments`, `assertArguments` |
+| `safety.mjs` | границы записи для CLI/MCP | `allowedRoots`, `isInside`, `assertWritablePath` |
+| `skills.mjs` | исходники, установка и дрейф скиллов | `validateSkills`, `checkSkills`, `installSkills` |
 | `util.mjs` | fetch, fs, process, redaction | `fetchJson`, `run`, `walk`, `redact` |
 
 `forever.mjs` импортируется всеми, кто проверяет совместимость. Ни один промпт или skill не должен хардкодить `16001`: только `FOREVER.interface` или явная константа в одном месте.
@@ -90,6 +93,8 @@ CLI и MCP вызывают **одни и те же** функции `pipeline/s
 
 - CLI: `--live`, `--manual-upload-confirmed`, интерактивный терминал.
 - MCP: `confirmLive: true` в аргументах инструмента, JSON-ответ, `isError` при провале гейтов.
+
+MCP — не «тонкая обёртка без правил»: каждый инструмент имеет `title` и `annotations` (`readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint`), аргументы проверяются по `inputSchema` до запуска стадии (`core/mcp-validation.mjs`), а запись ограничена `core/safety.mjs`. Эти же схемы — источник для `docs/mcp-tools.md` и `docs/mcp-contract.json` (генерация `pipeline/docs.mjs`, команда `waf docs sync`). `waf_skills_check` сравнивает установленные скиллы с репозиторием через `core/skills.mjs`.
 
 ## Поток данных прогона
 

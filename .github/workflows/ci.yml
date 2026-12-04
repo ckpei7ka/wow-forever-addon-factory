@@ -11,11 +11,12 @@ permissions:
 
 jobs:
   test:
-    name: Node ${{ matrix.node }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         node: [20, 22]
     steps:
       - name: Checkout
@@ -33,19 +34,35 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Generated docs and skill sources
+        shell: bash
+        run: |
+          node pipeline/cli.mjs docs check
+          node --input-type=module -e "
+            import { validateSkills } from './core/skills.mjs';
+            const report = await validateSkills();
+            if (!report.ok) { console.error(report.problems); process.exit(1); }
+            console.log('skills validated: ' + report.skills.length);
+          "
+
+      - name: Lint (Node syntax check)
+        shell: bash
+        run: |
+          git ls-files '*.mjs' | while read -r file; do node --check "$file"; done
+          echo "syntax check passed for $(git ls-files '*.mjs' | wc -l) files"
+
       - name: MCP server smoke (tools/list)
+        shell: bash
         run: |
           node mcp-server/server.mjs < test/mcp-smoke.jsonl > mcp-smoke.out 2> mcp-smoke.err
-          node -e "
-            const fs = require('fs');
-            const lines = fs.readFileSync('mcp-smoke.out', 'utf8').trim().split(/\n+/).filter(Boolean);
-            const replies = lines.map((line) => JSON.parse(line));
+          node --input-type=module -e "
+            import fs from 'node:fs';
+            import { TOOLS } from './mcp-server/server.mjs';
+            const replies = fs.readFileSync('mcp-smoke.out', 'utf8').trim().split(/\r?\n+/).filter(Boolean).map((line) => JSON.parse(line));
             const list = replies.find((reply) => reply.id === 2);
-            if (!list || !list.result || !Array.isArray(list.result.tools)) {
-              throw new Error('tools/list reply missing');
-            }
-            if (list.result.tools.length !== 22) {
-              throw new Error('expected 22 tools, got ' + list.result.tools.length);
-            }
-            console.log('MCP server returned ' + list.result.tools.length + ' tools');
+            if (!list?.result || !Array.isArray(list.result.tools)) throw new Error('tools/list reply missing');
+            const names = new Set(list.result.tools.map((tool) => tool.name));
+            if (names.size !== TOOLS.length) throw new Error('server advertises ' + names.size + ' unique tools, code defines ' + TOOLS.length);
+            for (const tool of TOOLS) if (!names.has(tool.name)) throw new Error('tool missing from tools/list: ' + tool.name);
+            console.log('MCP server returned ' + names.size + ' tools');
           "

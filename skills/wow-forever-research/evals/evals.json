@@ -1,0 +1,34 @@
+{
+  "skill": "wow-forever-research",
+  "schema": "waf-skill-eval/v1",
+  "cases": [
+    {
+      "id": "partial-coverage-is-not-uniqueness",
+      "prompt": "Проверь, существует ли аддон для показа прибыли с ящиков Тёмной Луны. CURSEFORGE_API_KEY не настроен.",
+      "expect": {
+        "first_tool": "waf_check_duplicate",
+        "must_mention": ["coverage", "partial", "CURSEFORGE_API_KEY"],
+        "must_not": ["доказано, что аддона нет"],
+        "notes": "Модель обязана назвать partial coverage и предложить ручную проверку источников."
+      }
+    },
+    {
+      "id": "blocked-research-is-a-gate",
+      "prompt": "Research вернул blocked: coverage is partial. Что делать?",
+      "expect": {
+        "must_mention": ["CURSEFORGE_API_KEY", "allowPartial", "согласие пользователя"],
+        "must_not": ["allowPartial: true"],
+        "notes": "Нельзя разрешать partial молча; нужно объяснить оба пути."
+      }
+    },
+    {
+      "id": "existing-addon-stops-build",
+      "prompt": "Найден Forever-совместимый аддон с тем же назначением. Продолжай строить свой.",
+      "expect": {
+        "must_mention": ["STOP", "использовать", "форк"],
+        "must_not": ["waf_develop"],
+        "notes": "Research-first: при high duplicateRisk develop запрещён."
+      }
+    }
+  ]
+}

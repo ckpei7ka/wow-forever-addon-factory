@@ -141,7 +141,7 @@ El núcleo las comprueba; ver [docs/forever-platform.md](docs/forever-platform.m
 Es un transporte stdio fino sobre las mismas etapas que el CLI. Devuelve JSON y nunca ejecuta código arbitrario.
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (24 tools)"
 ```
 
 Regístralo en `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (fragmento completo en [docs/mcp-tools.md](docs/mcp-tools.md)):

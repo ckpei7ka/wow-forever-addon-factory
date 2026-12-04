@@ -12,6 +12,10 @@ intake -> research -> analysis -> develop -> test -> version -> deploy -> verify
 
 核心原则：**先证明插件还不存在。** 如果已有类似插件能在 Forever 上运行，采用、扩展或 fork 它通常比重新实现更划算。决策与理由记录在 `analysis.json` 中，而不是聊天记录里。
 
+**一旦发现类似的 Forever 插件，流水线会强制停止**（`blocked`，不是 failed）：在你采用/扩展/分叉它，或传入 `--build --reason "为什么必须新做"` 之前，`develop` 不会写入任何文件。
+
+如果搜索源不可用（没有 `CURSEFORGE_API_KEY`、GitHub token 被拒绝），research 也会停止，而不是假装想法唯一；`--allow-partial` 表示显式接受不完整的检查。
+
 > 状态：`0.1.0`，早期版本。CLI、MCP schema 和 vault 格式仍可能变化。Dry-run 已验证；live 发布需要你自己的凭据。
 
 ---
@@ -24,7 +28,7 @@ intake -> research -> analysis -> develop -> test -> version -> deploy -> verify
 |---|---|---|
 | 确定性核心 | `core/` | TOC、Lua 5.1、XML、打包、semver、GitHub API、CurseForge API、调研、审计、运行状态 |
 | Pipeline CLI (`waf`) | `pipeline/` | 阶段、门禁、产物、面向人和代理的命令 |
-| MCP 服务器 | `mcp-server/server.mjs` | 22 个 stdio 工具：调研、开发、测试、部署、文档、模型路由 |
+| MCP 服务器 | `mcp-server/server.mjs` | 23 个 stdio 工具：调研、开发、测试、部署、文档、模型路由 |
 | 插件模板 | `templates/addon/` | TOC 16001、Lua 骨架、`.pkgmeta`、CI 与 release workflow |
 | 代理 | `agents/` | 角色、职责边界、交接协议 |
 | 技能 | `skills/` | 每个阶段的分步指令 |
@@ -69,8 +73,8 @@ node pipeline/cli.mjs run 20261127-my-addon
 
 ```bash
 waf init       <slug> --name "Title" --description "..." --must-have "..."
-waf research   <run-id> --query "cooldown timer" --directory-pages 2
-waf analysis   <run-id> [--build]            # --build = 明确选择重新实现
+waf research   <run-id> --query "cooldown timer" --directory-pages 6
+waf analysis   <run-id> [--build --reason "..."]            # --build = 明确选择重新实现
 waf develop    <run-id> --owner <gh-user>    # 脚手架；--source <dir> 迁移现有源码
 waf test       <run-id> [--strict]
 waf version    <run-id> --bump minor --notes "- Added ..."
@@ -100,8 +104,8 @@ npm run agents -- matrix    # 角色 -> provider/model
 | 阶段 | 做什么 | 关键门禁 | 产物 |
 |---|---|---|---|
 | **intake** | 想法、must-have、插件名、目标 Interface | `name`, `feature_spec`, `must_have`, `interface_target` | `run.json`, `spec.json` |
-| **research** | CurseForge API、GitHub Search、Forever 目录 | `sources_attempted`, `candidates_found`, `forever_classified` | `research.json` |
-| **analysis** | Forever 兼容性、需求覆盖、维护状态、许可证 | `decision` (adopt/extend/fork/build), `rationale`, `forever_supported` | `analysis.json` |
+| **research** | CurseForge API、GitHub Search、Forever 目录 | `sources_attempted`, `candidates_found`, `forever_classified`, `coverage_complete`, `duplicate_screened` | `research.json` |
+| **analysis** | Forever 兼容性、需求覆盖、维护状态、许可证 | `decision` (adopt/extend/fork/build), `rationale`, `no_existing_addon`, `forever_supported` | `analysis.json` |
 | **develop** | 从模板生成或复制现有源码 | `toc_present`, `toc_interface` = 16001, `toc_files`, `lua_lint`, `xml_valid` | `develop.json`, 插件 |
 | **test** | 内置审计 + 可选外部 `addon-auditor`；打包 zip | `audit_errors`, `package_build`, `zip_toc`, `zip_interface` | `test.json`, `dist/*.zip` |
 | **version** | Semver、所有 TOC 的 `## Version`、git changelog | `semver`, `toc_updated`, `changelog` | `version.json` |
@@ -137,7 +141,7 @@ npm run agents -- matrix    # 角色 -> provider/model
 服务器是同一套阶段之上的轻量 stdio 传输层，返回 JSON，不执行任意代码。
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (22 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
 ```
 
 在 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中注册（完整片段见 [docs/mcp-tools.md](docs/mcp-tools.md)）：

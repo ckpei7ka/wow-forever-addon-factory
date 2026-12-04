@@ -12,6 +12,10 @@ The factory is the tooling, the template, the gates and the agent instructions. 
 
 The core rule: **prove the addon does not already exist before writing it.** If a similar addon already works on Forever, it is cheaper to adopt, extend or fork it than to rebuild it. The decision and its rationale are stored in `analysis.json`, not in a chat message.
 
+**The pipeline hard-stops** when a similar Forever addon is found (`blocked`, not failed): `develop` writes nothing until you adopt/extend/fork it or pass `--build --reason "why this must be new"`.
+
+If a search source is unreachable (no `CURSEFORGE_API_KEY`, rejected GitHub token), research also stops instead of pretending the idea is unique; `--allow-partial` explicitly accepts an incomplete duplicate check.
+
 > Status: `0.1.0`, early. The CLI, MCP schemas and vault format may still change. Dry-run paths are tested; live publishing requires your own credentials.
 
 ---
@@ -24,7 +28,7 @@ Most addon generators stop at "here is a Lua file". This one treats an addon lik
 |---|---|---|
 | Deterministic core | `core/` | TOC parsing, Lua 5.1 lint, XML validation, packaging, semver, GitHub API, CurseForge API, research, audit, run state |
 | Pipeline CLI (`waf`) | `pipeline/` | Stages, gates, artifacts, human and agent commands |
-| MCP server | `mcp-server/server.mjs` | 22 stdio tools for agents: research, develop, test, deploy, document, route models |
+| MCP server | `mcp-server/server.mjs` | 23 stdio tools for agents: research, develop, test, deploy, document, route models |
 | Addon template | `templates/addon/` | TOC 16001, Lua skeleton, `.pkgmeta`, GitHub CI + release workflow |
 | Agents | `agents/` | Roles, ownership boundaries, handoff protocol |
 | Skills | `skills/` | Step-by-step instructions for each stage |
@@ -69,8 +73,8 @@ The generated addon goes to `addons/<AddonName>/` (git-ignored in this repositor
 
 ```bash
 waf init       <slug> --name "Title" --description "..." --must-have "..."
-waf research   <run-id> --query "cooldown timer" --directory-pages 2
-waf analysis   <run-id> [--build]            # --build = consciously build new
+waf research   <run-id> --query "cooldown timer" --directory-pages 6
+waf analysis   <run-id> [--build --reason "..."]            # --build = consciously build new
 waf develop    <run-id> --owner <gh-user>    # scaffold; --source <dir> to port
 waf test       <run-id> [--strict]
 waf version    <run-id> --bump minor --notes "- Added ..."
@@ -100,8 +104,8 @@ npm run agents -- matrix    # agent role -> provider/model routes
 | Stage | What happens | Key gates | Artifact |
 |---|---|---|---|
 | **intake** | Idea, must-have criteria, addon name, target Interface | `name`, `feature_spec`, `must_have`, `interface_target` | `run.json`, `spec.json` |
-| **research** | CurseForge API, GitHub Search, Forever catalogs | `sources_attempted`, `candidates_found`, `forever_classified` | `research.json` |
-| **analysis** | Forever compatibility, requirement coverage, maintenance, license | `decision` (adopt/extend/fork/build), `rationale`, `forever_supported` | `analysis.json` |
+| **research** | CurseForge API, GitHub Search, Forever catalogs | `sources_attempted`, `candidates_found`, `forever_classified`, `coverage_complete`, `duplicate_screened` | `research.json` |
+| **analysis** | Forever compatibility, requirement coverage, maintenance, license | `decision` (adopt/extend/fork/build), `rationale`, `no_existing_addon`, `forever_supported` | `analysis.json` |
 | **develop** | Scaffold from the template or copy existing sources | `toc_present`, `toc_interface` = 16001, `toc_files`, `lua_lint`, `xml_valid` | `develop.json`, addon |
 | **test** | Built-in audit plus external `addon-auditor` when available; builds the zip | `audit_errors`, `package_build`, `zip_toc`, `zip_interface` | `test.json`, `dist/*.zip` |
 | **version** | Semver, `## Version` in every TOC, changelog from git | `semver`, `toc_updated`, `changelog` | `version.json` |
@@ -139,7 +143,7 @@ These are enforced by the core and documented in [docs/forever-platform.md](docs
 The server is a thin stdio transport over the same stages as the CLI. It returns JSON and never executes arbitrary code.
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (22 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
 ```
 
 Register it in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (see [docs/mcp-tools.md](docs/mcp-tools.md) for the full snippet):

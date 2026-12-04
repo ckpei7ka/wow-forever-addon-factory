@@ -34,30 +34,42 @@ waf init my-addon --name "MyAddon" \
 ### 2. research
 
 ```bash
-waf research <id> [--query "cooldown timer"] [--directory-pages 2] \
-  [--no-curseforge] [--no-github] [--no-directory] [--allow-empty]
+waf research <id> [--query "cooldown timer"] [--directory-pages 6] \
+  [--no-curseforge] [--no-github] [--no-directory] [--allow-empty] [--allow-partial]
 ```
+
+Research не отправляет в поиск длинное описание аддона. Из `name`, `description` и `must-have` строятся 3–5 коротких запросов (2–3 слова): имя, разбитое по camelCase, его первые слова, имя + самый сильный доменный термин. Один общий длинный запрос — главная причина, по которой похожие аддоны раньше не находились.
 
 Источники:
 
-- **CurseForge API** — `gameId=1`, классификация `1.60.1`; нужен `CURSEFORGE_API_KEY` (read-only ключ). Без ключа источник помечается `blocked`, это видно в `research.json`.
+- **CurseForge API** — `gameId=1`, классификация `1.60.1`; нужен **`CURSEFORGE_API_KEY`** (read-only ключ поиска). `CF_API_TOKEN` — это токен загрузки, для поиска он не подходит. Без ключа источник помечается `blocked`, `coverage: partial`, и это **не является доказательством уникальности**.
 - **GitHub Search** — `q="<query> (wow OR warcraft) addon"`, опционально `GITHUB_TOKEN` для лимитов.
-- **Каталоги Forever** — `wowforeveraddons.com/best` и `azeroth.wiki/forever/addons`; парсятся названия, ссылки, категории.
+- **Каталоги Forever** — `wowforeveraddons.com/best` и `azeroth.wiki/forever/addons`; список кэшируется в `.tmp/wowforever-directory.json` (7 дней) и **фильтруется по терминам запроса**, а не скармливается целиком.
 
-Гейты: `sources_attempted`, `candidates_found` (или `--allow-empty`), `forever_classified`.
-Артефакт: `research.json` — `{ query, sources, candidates, notes }`; у кандидата есть `supportsForever`, `foreverEvidence`, `downloads`, `daysSinceUpdate`, `score`.
+`.env` в корне репозитория загружается автоматически (`loadEnv`), реальные переменные окружения не перезаписываются. Если `GITHUB_TOKEN` отклонён (HTTP 401/403), поиск повторяется анонимно — устаревший токен не должен ослеплять проверку дублей.
 
-Оценка кандидата: `keyword*50 + forever*25 + min(20, log10(downloads)*5)`. Это эвристика для сортировки, а не доказательство.
+Если хотя бы один источник недоступен, `coverage_complete` **не проходит**, и research останавливает пайплайн (`blocked`): неполная проверка не доказывает уникальность. Осознанно принять неполную проверку можно флагом `--allow-partial`; тогда в `research.json` остаётся `coverage: partial` и предупреждение.
+
+Гейты: `sources_attempted`, `candidates_found` (или `--allow-empty`), `forever_classified`, `coverage_complete`, `duplicate_screened`.
+
+У каждого кандидата есть `relevance {nameScore, domainScore, mustScore, risk, reasons}`. Итоговый `duplicateRisk`:
+
+- `high` — точное имя, либо Forever-аддон с сильным совпадением имени и домена (`stopRecommended: true`);
+- `medium` — частичное совпадение;
+- `low` — совпадений нет.
+
+При `high` research пишет `STOP RECOMMENDED` с именем и URL ближайшего аддона и **не даёт analysis пройти дальше без явного override**. Артефакт: `research.json` — `{ query, queries, terms, sources, candidates, duplicateRisk, stopRecommended, closest, coverage, notes }`.
 
 ### 3. analysis
 
 ```bash
-waf analysis <id> [--build]
+waf analysis <id> [--build --reason "почему это не дубль"]
 ```
 
 Для каждого кандидата:
 
-- покрытие `must-have` по фразам (`coverage`);
+- покрытие `must-have` по фразам и по токенам (`coverage`);
+- совпадение имени (`nameScore`);
 - поддержка Forever (`supportsForever`, `foreverEvidence`);
 - свежесть (`daysSinceUpdate < 120` — active, `< 400` — stale);
 - лицензия/риски;
@@ -72,10 +84,12 @@ waf analysis <id> [--build]
 | `fork` | покрытие ≥ 0.5, или ≥ 0.3 при downloads > 50k | форк/порт с сохранением лицензии |
 | `build` | иначе | новый аддон |
 
-`--build` — осознанный override: решение `build` фиксируется с причиной «operator forced build», даже если ресёрч нашёл форк-кандидата. Это не «игнорировать ресёрч», а зафиксировать выбор.
+**Жёсткая остановка.** Если решение `adopt`/`extend`/`fork`, либо `duplicateRisk = high`, пайплайн получает статус `blocked` (не `failed`), `analysis.no_existing_addon` FAIL, а `develop` отказывается создавать файлы. Сообщение содержит имя и URL аддона и следующий шаг: использовать, отправить PR или форкнуть.
 
-Гейты: `research_present`, `decision`, `rationale`, `forever_supported` (для adopt/extend), `override_recorded`.
-Артефакт: `analysis.json` — `{ decision, primary, alternatives, rationale, risks, nextAction }`.
+`--build` — осознанный override, но **только вместе с `--reason`**: без причины override невалиден, решение остаётся честным, а пайплайн стоит. С причиной выбор фиксируется в `analysis.json.override {requested, reason, valid, at}` и `run.json`, и `develop` разрешён.
+
+Гейты: `research_present`, `decision`, `rationale`, `no_existing_addon`, `override_recorded`, `forever_supported` (для adopt/extend).
+Артефакт: `analysis.json` — `{ decision, primary, alternatives, rationale, risks, duplicateRisk, override, nextAction }`.
 
 ### 4. develop
 
@@ -83,6 +97,7 @@ waf analysis <id> [--build]
 waf develop <id> [--source <dir>] [--owner <gh-user>] [--force] [--no-git-init]
 ```
 
+- если `run.decision.value !== "build"` и нет валидного `override`, стадия возвращает `blocked` и **ничего не создаёт и не перезаписывает**;
 - без `--source`: скаффолд из `templates/addon/` (TOC 16001, Lua-каркас, CI, release workflow);
 - с `--source`: копия существующего аддона для порта/форка (исключаются `.git`, `dist`, `node_modules`);
 - `--owner` подставляет GitHub-владельца в README/TOC;

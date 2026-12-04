@@ -12,7 +12,8 @@
    - `adopt` — использовать существующий аддон, код не писать;
    - `extend` — PR/модуль к существующему;
    - `fork` — форк с сохранением лицензии и атрибуции;
-   - `build` — новый аддон (или явный `--build` override).
+   - `build` — новый аддон (или явный override `--build --reason "почему"`).
+   При `adopt`/`extend`/`fork` или `duplicateRisk = high` пайплайн **останавливается** (`blocked`), `develop` не создаёт файлы. Не обходить остановку: сначала `waf_check_duplicate`/`waf analysis`, затем использовать, PR или форк. Override `--build` без `--reason` невалиден. Неполная проверка дублей (`coverage: partial` — нет `CURSEFORGE_API_KEY` или источник недоступен) тоже останавливает research; `--allow-partial` — только осознанное решение пользователя.
 3. **Гейты — источник истины.** «Я проверил» не заменяет `PASS` в `run.json`. Запускай `waf test`/`waf audit`, не доверяй отчёту другого агента.
 4. **Live только с человеком.** `waf deploy --live` / MCP `confirmLive: true` — только после явного подтверждения пользователя. По умолчанию dry-run.
 5. **Первый файл CurseForge — вручную.** Не пытайся обойти: `--first-upload-manual`, затем `--manual-upload-confirmed`.

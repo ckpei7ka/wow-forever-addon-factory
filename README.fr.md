@@ -12,6 +12,10 @@ L'usine fournit les outils, le modèle, les portes de qualité et les instructio
 
 Règle principale : **prouver d'abord que l'addon n'existe pas déjà.** Si un addon similaire fonctionne sur Forever, l'adopter, l'étendre ou le forker coûte généralement moins cher que de le réécrire. La décision et sa justification sont dans `analysis.json`, pas dans le chat.
 
+**Le pipeline s'arrête net** lorsqu'un addon Forever similaire est trouvé (`blocked`, pas failed) : `develop` n'écrit rien tant que vous ne l'adoptez/étendez/forquez pas ou ne passez pas `--build --reason "pourquoi ce doit être nouveau"`.
+
+Si une source de recherche est indisponible (pas de `CURSEFORGE_API_KEY`, jeton GitHub refusé), research s'arrête aussi au lieu de prétendre à l'unicité ; `--allow-partial` accepte explicitement une vérification incomplète.
+
 > Statut : `0.1.0`, précoce. Le CLI, les schémas MCP et le format du vault peuvent évoluer. Le dry-run est testé ; la publication live exige vos propres identifiants.
 
 ---
@@ -24,7 +28,7 @@ La plupart des générateurs s'arrêtent à « voici un fichier Lua ». Ici, un 
 |---|---|---|
 | Cœur déterministe | `core/` | TOC, Lua 5.1, XML, packaging, semver, API GitHub, API CurseForge, recherche, audit, état d'exécution |
 | CLI pipeline (`waf`) | `pipeline/` | Étapes, portes, artefacts, commandes pour humains et agents |
-| Serveur MCP | `mcp-server/server.mjs` | 22 outils stdio : recherche, développement, test, déploiement, documentation, routage de modèles |
+| Serveur MCP | `mcp-server/server.mjs` | 23 outils stdio : recherche, développement, test, déploiement, documentation, routage de modèles |
 | Modèle d'addon | `templates/addon/` | TOC 16001, squelette Lua, `.pkgmeta`, CI et workflow de release |
 | Agents | `agents/` | Rôles, périmètres, passation |
 | Skills | `skills/` | Instructions pas à pas par étape |
@@ -69,8 +73,8 @@ L'addon généré va dans `addons/<AddonName>/` (ignoré par git dans ce dépôt
 
 ```bash
 waf init       <slug> --name "Title" --description "..." --must-have "..."
-waf research   <run-id> --query "cooldown timer" --directory-pages 2
-waf analysis   <run-id> [--build]            # --build = choisir de créer nouveau
+waf research   <run-id> --query "cooldown timer" --directory-pages 6
+waf analysis   <run-id> [--build --reason "..."]            # --build = choisir de créer nouveau
 waf develop    <run-id> --owner <gh-user>    # squelette ; --source <dir> pour porter
 waf test       <run-id> [--strict]
 waf version    <run-id> --bump minor --notes "- Added ..."
@@ -91,7 +95,7 @@ waf status <run-id>         # résumé de run.json en JSON
 waf next <run-id>           # étape suivante et commande exacte
 waf doctor                  # environnement et identifiants
 waf platform                # constantes et règles Forever
-npm test                    # node:test (23 tests)
+npm test                    # node:test (32 tests)
 npm run agents -- matrix    # rôle -> provider/modèle
 ```
 
@@ -100,8 +104,8 @@ npm run agents -- matrix    # rôle -> provider/modèle
 | Étape | Ce qui se passe | Portes clés | Artefact |
 |---|---|---|---|
 | **intake** | Idée, must-have, nom, Interface cible | `name`, `feature_spec`, `must_have`, `interface_target` | `run.json`, `spec.json` |
-| **research** | API CurseForge, GitHub Search, catalogues Forever | `sources_attempted`, `candidates_found`, `forever_classified` | `research.json` |
-| **analysis** | Compatibilité Forever, couverture, maintenance, licence | `decision` (adopt/extend/fork/build), `rationale`, `forever_supported` | `analysis.json` |
+| **research** | API CurseForge, GitHub Search, catalogues Forever | `sources_attempted`, `candidates_found`, `forever_classified`, `coverage_complete`, `duplicate_screened` | `research.json` |
+| **analysis** | Compatibilité Forever, couverture, maintenance, licence | `decision` (adopt/extend/fork/build), `rationale`, `no_existing_addon`, `forever_supported` | `analysis.json` |
 | **develop** | Squelette depuis le modèle ou copie de sources | `toc_present`, `toc_interface` = 16001, `toc_files`, `lua_lint`, `xml_valid` | `develop.json`, addon |
 | **test** | Audit interne + `addon-auditor` externe si présent ; zip | `audit_errors`, `package_build`, `zip_toc`, `zip_interface` | `test.json`, `dist/*.zip` |
 | **version** | Semver, `## Version` dans tous les TOC, changelog depuis git | `semver`, `toc_updated`, `changelog` | `version.json` |
@@ -137,7 +141,7 @@ Le cœur les applique ; voir [docs/forever-platform.md](docs/forever-platform.md
 Transport stdio fin au-dessus des mêmes étapes que le CLI. Il renvoie du JSON et n'exécute jamais de code arbitraire.
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (22 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
 ```
 
 Enregistrement dans `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (extrait complet dans [docs/mcp-tools.md](docs/mcp-tools.md)) :

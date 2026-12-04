@@ -70,8 +70,8 @@ flowchart LR
 | Стадия | Owner | Проверяет |
 |---|---|---|
 | intake | orchestrator | полнота spec, must-have |
-| research | researcher | источники, Forever evidence |
-| analysis | analyst | решение + риски + rationale |
+| research | researcher | источники, Forever evidence, duplicateRisk |
+| analysis | analyst | решение + риски + rationale, `blocked` при существующем аддоне |
 | develop | developer | TOC/Lua/XML гейты |
 | test | tester | audit, zip, edge cases |
 | version | release-manager | semver, changelog, tag |
@@ -82,6 +82,7 @@ flowchart LR
 ## Правила качества
 
 - **Research-first.** Нельзя переходить к develop, если research/analysis не passed. Исключение — явный `--force` с записью причины.
+- **Дубликат — стоп, не FAIL.** `adopt`/`extend`/`fork` или `duplicateRisk: high` переводят прогон в `blocked`; develop не создаёт файлы. Orchestrator объясняет пользователю, что аддон уже есть, и предлагает adopt/extend/fork. `--build` разрешён только с `--reason`.
 - **Не писать то, что есть.** Если `adopt` — код не пишется. Если `extend` — PR/модуль, не форк. Если `fork` — лицензия и атрибуция сохраняются.
 - **Tester независим.** Он не «помогает» developer'у исправить, а возвращает findings с файлом/строкой/ожиданием.
 - **Live только с человеком.** Deployer не вызывает `--live`/`confirmLive` без явного сообщения пользователя.
@@ -99,7 +100,8 @@ flowchart LR
 
 Остановиться и спросить человека, если:
 
-- research нашёл точный Forever-аддон с покрытием ≥ 0.9 (adopt vs build — продуктовое решение);
+- research нашёл точный Forever-аддон с покрытием ≥ 0.9 или `duplicateRisk: high` — это `blocked`, а не повод писать код;
+- исследование неполное (`coverage: partial`, нет `CURSEFORGE_API_KEY`), а пользователь просит гарантию уникальности;
 - лицензия кандидата несовместима с форком;
 - live-деплой требует токенов/прав, которых нет;
 - CurseForge проект не создан или первый файл не прошёл модерацию;

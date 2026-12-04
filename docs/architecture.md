@@ -18,7 +18,7 @@ flowchart TB
 
   subgraph Interfaces
     CLI[pipeline/cli.mjs<br/>waf]
-    MCP[mcp-server/server.mjs<br/>22 tools]
+    MCP[mcp-server/server.mjs<br/>23 tools]
   end
 
   subgraph Orchestration

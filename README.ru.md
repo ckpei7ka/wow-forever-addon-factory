@@ -12,6 +12,10 @@ intake -> research -> analysis -> develop -> test -> version -> deploy -> verify
 
 Главный принцип: **сначала доказать, что аддон ещё не написан.** Если похожий аддон уже работает на Forever, дешевле взять его, расширить или форкнуть, чем писать заново. Решение и обоснование фиксируются в `analysis.json`, а не в чате.
 
+**Пайплайн жёстко останавливается**, если найден похожий Forever-аддон (`blocked`, не failed): `develop` ничего не пишет, пока вы не возьмёте/расширите/форкнете его или не передадите `--build --reason "почему это не дубль"`.
+
+Если источник поиска недоступен (нет `CURSEFORGE_API_KEY`, отклонён токен GitHub), research тоже останавливается, а не делает вид, что идея уникальна; `--allow-partial` — осознанно принять неполную проверку.
+
 > Статус: `0.1.0`, ранняя версия. CLI, MCP-схемы и формат vault могут меняться. Dry-run проверен; live-публикация требует ваших собственных токенов.
 
 ---
@@ -24,7 +28,7 @@ intake -> research -> analysis -> develop -> test -> version -> deploy -> verify
 |---|---|---|
 | Детерминированное ядро | `core/` | TOC, Lua 5.1, XML, упаковка, semver, GitHub API, CurseForge API, ресёрч, аудит, состояние прогона |
 | Pipeline CLI (`waf`) | `pipeline/` | Стадии, гейты, артефакты, команды для человека и агентов |
-| MCP-сервер | `mcp-server/server.mjs` | 22 stdio-инструмента: ресёрч, разработка, тест, деплой, документация, маршрутизация моделей |
+| MCP-сервер | `mcp-server/server.mjs` | 23 stdio-инструмента: ресёрч, разработка, тест, деплой, документация, маршрутизация моделей |
 | Шаблон аддона | `templates/addon/` | TOC 16001, Lua-каркас, `.pkgmeta`, CI и release workflow |
 | Агенты | `agents/` | Роли, зоны ответственности, handoff |
 | Скиллы | `skills/` | Пошаговые инструкции по стадиям |
@@ -69,8 +73,8 @@ node pipeline/cli.mjs run 20261127-my-addon
 
 ```bash
 waf init       <slug> --name "Title" --description "..." --must-have "..."
-waf research   <run-id> --query "cooldown timer" --directory-pages 2
-waf analysis   <run-id> [--build]            # --build = осознанно писать новое
+waf research   <run-id> --query "cooldown timer" --directory-pages 6
+waf analysis   <run-id> [--build --reason "..."]            # --build = осознанно писать новое
 waf develop    <run-id> --owner <gh-user>    # скаффолд; --source <dir> для порта
 waf test       <run-id> [--strict]
 waf version    <run-id> --bump minor --notes "- Added ..."
@@ -91,7 +95,7 @@ waf status <run-id>         # run.json как JSON
 waf next <run-id>           # следующая стадия и точная команда
 waf doctor                  # окружение и готовность токенов
 waf platform                # константы и правила Forever
-npm test                    # node:test (23 теста)
+npm test                    # node:test (32 теста)
 npm run agents -- matrix    # роли -> provider/model
 ```
 
@@ -100,8 +104,8 @@ npm run agents -- matrix    # роли -> provider/model
 | Стадия | Что происходит | Ключевые гейты | Артефакт |
 |---|---|---|---|
 | **intake** | Замысел, must-have, имя, целевой Interface | `name`, `feature_spec`, `must_have`, `interface_target` | `run.json`, `spec.json` |
-| **research** | CurseForge API, GitHub Search, каталоги Forever | `sources_attempted`, `candidates_found`, `forever_classified` | `research.json` |
-| **analysis** | Совместимость с Forever, покрытие требований, поддержка, лицензия | `decision` (adopt/extend/fork/build), `rationale`, `forever_supported` | `analysis.json` |
+| **research** | CurseForge API, GitHub Search, каталоги Forever | `sources_attempted`, `candidates_found`, `forever_classified`, `coverage_complete`, `duplicate_screened` | `research.json` |
+| **analysis** | Совместимость с Forever, покрытие требований, поддержка, лицензия | `decision` (adopt/extend/fork/build), `rationale`, `no_existing_addon`, `forever_supported` | `analysis.json` |
 | **develop** | Скаффолд из шаблона или копия исходников | `toc_present`, `toc_interface` = 16001, `toc_files`, `lua_lint`, `xml_valid` | `develop.json`, аддон |
 | **test** | Встроенный аудит + внешний `addon-auditor`, если доступен; сборка zip | `audit_errors`, `package_build`, `zip_toc`, `zip_interface` | `test.json`, `dist/*.zip` |
 | **version** | Semver, `## Version` во всех TOC, changelog из git | `semver`, `toc_updated`, `changelog` | `version.json` |
@@ -137,7 +141,7 @@ npm run agents -- matrix    # роли -> provider/model
 Сервер — тонкий stdio-транспорт над теми же стадиями, что и CLI. Возвращает JSON и не исполняет произвольный код.
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (22 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
 ```
 
 Регистрация в `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (полный пример — в [docs/mcp-tools.md](docs/mcp-tools.md)):

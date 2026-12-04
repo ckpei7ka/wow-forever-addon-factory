@@ -12,6 +12,10 @@ intake -> research -> analysis -> develop -> test -> version -> deploy -> verify
 
 基本原則：**アドオンがまだ存在しないことを先に証明する。** 似たアドオンが Forever で動いているなら、採用・拡張・フォークのほうが新規実装より安く済みます。判断と根拠はチャットではなく `analysis.json` に残します。
 
+**類似の Forever アドオンが見つかるとパイプラインは強制停止します**（failed ではなく `blocked`）。採用・拡張・フォークするか、`--build --reason "なぜ新規なのか"` を渡すまで `develop` は何も書き込みません。
+
+検索ソースが利用できない場合（`CURSEFORGE_API_KEY` なし、GitHub トークン拒否）も research は停止し、独自性を装いません。`--allow-partial` で不完全なチェックを明示的に受け入れます。
+
 > ステータス：`0.1.0`、初期版。CLI、MCP スキーマ、vault 形式は変更される可能性があります。dry-run は検証済み、live 公開には自分の認証情報が必要です。
 
 ---
@@ -24,7 +28,7 @@ intake -> research -> analysis -> develop -> test -> version -> deploy -> verify
 |---|---|---|
 | 決定的コア | `core/` | TOC、Lua 5.1、XML、パッケージング、semver、GitHub API、CurseForge API、調査、監査、実行状態 |
 | Pipeline CLI (`waf`) | `pipeline/` | ステージ、ゲート、成果物、人とエージェント向けコマンド |
-| MCP サーバー | `mcp-server/server.mjs` | 22 個の stdio ツール：調査、開発、テスト、デプロイ、ドキュメント、モデルルーティング |
+| MCP サーバー | `mcp-server/server.mjs` | 23 個の stdio ツール：調査、開発、テスト、デプロイ、ドキュメント、モデルルーティング |
 | アドオンテンプレート | `templates/addon/` | TOC 16001、Lua 雛形、`.pkgmeta`、CI と release workflow |
 | エージェント | `agents/` | 役割、責任範囲、引き継ぎ |
 | スキル | `skills/` | ステージごとの手順 |
@@ -69,8 +73,8 @@ node pipeline/cli.mjs run 20261127-my-addon
 
 ```bash
 waf init       <slug> --name "Title" --description "..." --must-have "..."
-waf research   <run-id> --query "cooldown timer" --directory-pages 2
-waf analysis   <run-id> [--build]            # --build = 新規実装を選択
+waf research   <run-id> --query "cooldown timer" --directory-pages 6
+waf analysis   <run-id> [--build --reason "..."]            # --build = 新規実装を選択
 waf develop    <run-id> --owner <gh-user>    # 雛形；--source <dir> で移植
 waf test       <run-id> [--strict]
 waf version    <run-id> --bump minor --notes "- Added ..."
@@ -100,8 +104,8 @@ npm run agents -- matrix    # 役割 -> provider/model
 | ステージ | 内容 | 主なゲート | 成果物 |
 |---|---|---|---|
 | **intake** | アイデア、must-have、名前、対象 Interface | `name`, `feature_spec`, `must_have`, `interface_target` | `run.json`, `spec.json` |
-| **research** | CurseForge API、GitHub Search、Forever カタログ | `sources_attempted`, `candidates_found`, `forever_classified` | `research.json` |
-| **analysis** | Forever 互換性、要件カバレッジ、保守状況、ライセンス | `decision` (adopt/extend/fork/build), `rationale`, `forever_supported` | `analysis.json` |
+| **research** | CurseForge API、GitHub Search、Forever カタログ | `sources_attempted`, `candidates_found`, `forever_classified`, `coverage_complete`, `duplicate_screened` | `research.json` |
+| **analysis** | Forever 互換性、要件カバレッジ、保守状況、ライセンス | `decision` (adopt/extend/fork/build), `rationale`, `no_existing_addon`, `forever_supported` | `analysis.json` |
 | **develop** | テンプレートから生成、または既存ソースをコピー | `toc_present`, `toc_interface` = 16001, `toc_files`, `lua_lint`, `xml_valid` | `develop.json`, アドオン |
 | **test** | 内部監査 + 利用可能なら外部 `addon-auditor`；zip 作成 | `audit_errors`, `package_build`, `zip_toc`, `zip_interface` | `test.json`, `dist/*.zip` |
 | **version** | Semver、全 TOC の `## Version`、git から changelog | `semver`, `toc_updated`, `changelog` | `version.json` |
@@ -137,7 +141,7 @@ npm run agents -- matrix    # 役割 -> provider/model
 CLI と同じステージ上に載る薄い stdio トランスポートです。JSON を返し、任意コードは実行しません。
 
 ```bash
-node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (22 tools)"
+node mcp-server/server.mjs   # stderr: "wow-addon-factory MCP server ready (23 tools)"
 ```
 
 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` に登録します（完全な例は [docs/mcp-tools.md](docs/mcp-tools.md)）：

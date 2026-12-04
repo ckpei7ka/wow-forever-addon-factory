@@ -8,7 +8,7 @@
 node mcp-server/server.mjs
 ```
 
-Сервер пишет в stderr: `wow-addon-factory MCP server ready (22 tools)`. В stdout — только MCP-протокол.
+Сервер пишет в stderr: `wow-addon-factory MCP server ready (23 tools)`. В stdout — только MCP-протокол.
 
 ## Регистрация в DSH
 
@@ -44,8 +44,9 @@ node mcp-server/server.mjs
 | `waf_list_runs` | — | список прогонов |
 | `waf_run_status` | `id` | статус, гейты, события |
 | `waf_next_step` | `id` | следующая стадия и команда |
-| `waf_research` | `id`, `query?`, `allowEmpty?` | ресёрч существующих аддонов |
-| `waf_analyze` | `id` | решение adopt/extend/fork/build |
+| `waf_check_duplicate` | `name`, `description?`, `mustHave[]?`, `query?`, `maxPages?` | preflight-проверка дубля без создания прогона: duplicateRisk, ближайшие аддоны, рекомендация |
+| `waf_research` | `id`, `query?`, `allowEmpty?`, `allowPartial?` | ресёрч существующих аддонов (короткие запросы, каталоги с фильтром); при неполном покрытии — `blocked`, `allowPartial` принимает неполную проверку |
+| `waf_analyze` | `id`, `forceBuild?`, `reason?` | решение adopt/extend/fork/build; при существующем аддоне — `blocked`, для build нужен `reason` |
 | `waf_develop` | `id`, `source?`, `force?`, `gitInit?`, `author?` | скаффолд/копия + валидация |
 | `waf_validate` | `dir` | TOC + Lua + XML без прогона |
 | `waf_audit` | `dir` | addon-auditor или fallback |
@@ -78,7 +79,9 @@ node mcp-server/server.mjs
 {"id": "20261125-forever-timer", "query": "cooldown timer", "allowEmpty": false}
 ```
 
-Ответ — JSON с `candidates`, `sources`, `notes`. Если CurseForge без ключа: `sources[0].blocked = "CURSEFORGE_API_KEY is not set"`, это не ошибка стадии.
+Ответ — JSON с `queries`, `candidates`, `duplicateRisk`, `stopRecommended`, `closest`, `coverage`, `notes`. Если CurseForge без ключа: `sources[0].blocked = "CURSEFORGE_API_KEY is not set"`, `coverage: partial`. Стадия в этом случае останавливает пайплайн (`blocked`, гейт `coverage_complete`): неполная проверка не доказывает уникальность. Осознанно продолжить можно с `allowPartial: true`.
+
+Перед созданием прогона вызовите `waf_check_duplicate`; при `duplicateRisk: high` не запускайте `waf_init_run`, а при `coverage: partial` не считайте пустую выдачу доказательством уникальности. Отклонённый `GITHUB_TOKEN` не блокирует поиск: GitHub повторяется анонимно.
 
 ### Деплой dry-run
 
@@ -102,7 +105,7 @@ node mcp-server/server.mjs
 node mcp-server/server.mjs < test/mcp-smoke.jsonl
 ```
 
-Ожидаемо: `initialize`, `tools/list` (22 инструмента), `wow_forever_platform` с `interface: 16001`.
+Ожидаемо: `initialize`, `tools/list` (23 инструмента), `wow_forever_platform` с `interface: 16001`.
 
 ## Ограничения
 

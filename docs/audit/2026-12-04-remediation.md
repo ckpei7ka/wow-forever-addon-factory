@@ -46,3 +46,37 @@ node pipeline/cli.mjs doctor               # есть skip для spawn-запр
 - Полная матрица CI (windows/ubuntu × node 20/22) не проверена на GitHub — workflow обновлён, но прогона не было.
 - `waf doctor` различает sandbox-отказ и отсутствие инструмента, но не проверяет `CURSEFORGE_API_KEY` в research-сценарии; отсутствие ключа по-прежнему блокирует research при `coverage: partial` (by design).
 - Отчёт [2026-12-04-diagnostic-and-roadmap.md](2026-12-04-diagnostic-and-roadmap.md) сохранён как историческое состояние «до», его числа (23 инструмента, 5,1/10) не переписываются.
+
+## Вторая итерация — 0.3.0 (2026-12-04)
+
+Ниже — что из списка «Что осталось» закрыто, чем именно проверено и что
+сознательно не сделано. Ссылки на коммиты: `792bfae`, `1b20998`, тег `v0.3.0`.
+
+| Пункт P2 | Статус | Доказательство |
+|---|---|---|
+| 1. MCP resources/prompts | закрыто | `waf://contract`, `waf://runs`, шаблон `waf://runs/{id}`; prompts `research-review`, `analysis-review`, `test-review`, `release-checklist` с живым `run.json`, если передан `runId`. `test/mcp-protocol.test.mjs` гоняет сервер через in-memory MCP-клиент; stdio-смоук печатает `ready (24 tools, 2 resources, 4 prompts)`. |
+| 2. Публикация сервера | **решение за владельцем, не закрыто** | Имя `wow-addon-factory` в npm свободно (`npm view` → `E404`, 2026-12-04). Публикации не было: `private: true` оставлен осознанно, npm-аутентификации нет, `server.json` без опубликованного пакета и владельца бессмыслен. Рабочий путь без npm — git-install; чек-лист и честный статус — [docs/mcp-publishing.md](../mcp-publishing.md). |
+| 3. Агентные роли | закрыто как advisory | `waf_agent_route` возвращает `advisory: true` и `advisoryNote` («never spawns agents»); `docs/agent-roles.md` и `docs/model-routing.md` прямо описывают, что спавнит DSH/AgentTeams, а не фабрика. Тест проверяет флаг в обоих режимах. |
+| 4. Evals | закрыто, но не «живым» прогоном | `core/evals.mjs` + `waf eval --list|check|<skill> --responses`: скоринг **записанных** ответов по `first_tool`/`must_mention`/`must_not`. Модель не вызывается, отсутствующий ответ = fail. Отличие от формулировки плана («прогон через MCP-клиент») зафиксировано честно. |
+| 5. Конкурентность | закрыто | `core/lock.mjs`; `mutateRun` держит блокировку, запись через temp+rename. Тест: 20 параллельных `startStage` → 20 попыток и 20 событий; таймаут называет держателя; протухший lock перехватывается. |
+| 6. Воспроизводимость zip | закрыто | Сортировка записей + фиксированный DOS-mtime 1980-01-01; тест сравнивает SHA256 и байты двух сборок. |
+| 7. Разбиение `core/knowledge.mjs` | **не сделано, отложено** | 1844 строки без unit-тестов на внутренние структуры; рефакторинг без покрытия даёт риск регрессий в vault-графе. План: сначала характеризационные тесты на рендеринг, затем вынос в каталог/рендерер/граф. |
+| 8. Coverage-гейт | **не сделано** | В песочнице DSH `child_process.spawn` запрещён, а `node --test`/`c8` запускают дочерние процессы. Тест-раннер уже импортирует файлы в один процесс (`test/run.mjs`), но покрытие без спавна не собрать; на CI это возможно отдельным шагом, локально — нет. |
+
+### Проверки второй итерации
+
+```bash
+npm test                                   # 65/65 pass, ~2.5 s
+node pipeline/cli.mjs docs check           # OK: contract, tools doc и references всех скиллов
+node pipeline/cli.mjs eval check           # OK (7 suites, 21 case)
+node pipeline/cli.mjs skills check         # OK, matching 7, manifest v0.3.0
+node pipeline/cli.mjs doctor               # skills OK; auditor/CURSEFORGE_API_KEY/sandbox — ожидаемые WARN
+node mcp-server/server.mjs < smoke         # "ready (24 tools, 2 resources, 4 prompts)"
+```
+
+### Что осталось после 0.3.0
+
+1. **Публикация**: решить npm (снять `private`, `npm login`, `npm publish`) или собрать DSH-bundle; до этого git-install.
+2. **Coverage**: отдельный CI-шаг (ubuntu, без sandbox-ограничения), не локальный гейт.
+3. **knowledge.mjs**: характеризационные тесты → разбиение.
+4. **Evals**: запись реальных ответов модели в CI, чтобы скоринг проверял не только схему, но и поведение.

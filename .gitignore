@@ -22,3 +22,5 @@ vault/
 test/*.err
 coverage/
 *.log
+mcp-smoke.out
+mcp-smoke.err

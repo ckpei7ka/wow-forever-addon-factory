@@ -34,10 +34,11 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Generated docs and skill sources
+      - name: Generated docs, skill sources and eval fixtures
         shell: bash
         run: |
           node pipeline/cli.mjs docs check
+          node pipeline/cli.mjs eval check
           node --input-type=module -e "
             import { validateSkills } from './core/skills.mjs';
             const report = await validateSkills();
@@ -51,18 +52,27 @@ jobs:
           git ls-files '*.mjs' | while read -r file; do node --check "$file"; done
           echo "syntax check passed for $(git ls-files '*.mjs' | wc -l) files"
 
-      - name: MCP server smoke (tools/list)
+      - name: MCP server smoke (tools, resources, prompts)
         shell: bash
         run: |
           node mcp-server/server.mjs < test/mcp-smoke.jsonl > mcp-smoke.out 2> mcp-smoke.err
           node --input-type=module -e "
             import fs from 'node:fs';
-            import { TOOLS } from './mcp-server/server.mjs';
+            import { PROMPTS, RESOURCES, TOOLS } from './mcp-server/server.mjs';
             const replies = fs.readFileSync('mcp-smoke.out', 'utf8').trim().split(/\r?\n+/).filter(Boolean).map((line) => JSON.parse(line));
-            const list = replies.find((reply) => reply.id === 2);
+            const byId = new Map(replies.map((reply) => [reply.id, reply]));
+            const list = byId.get(2);
             if (!list?.result || !Array.isArray(list.result.tools)) throw new Error('tools/list reply missing');
             const names = new Set(list.result.tools.map((tool) => tool.name));
             if (names.size !== TOOLS.length) throw new Error('server advertises ' + names.size + ' unique tools, code defines ' + TOOLS.length);
             for (const tool of TOOLS) if (!names.has(tool.name)) throw new Error('tool missing from tools/list: ' + tool.name);
-            console.log('MCP server returned ' + names.size + ' tools');
+            const resources = byId.get(4)?.result?.resources;
+            if (!Array.isArray(resources)) throw new Error('resources/list reply missing');
+            const uris = new Set(resources.map((resource) => resource.uri));
+            for (const resource of RESOURCES) if (!uris.has(resource.uri)) throw new Error('resource missing from resources/list: ' + resource.uri);
+            const prompts = byId.get(5)?.result?.prompts;
+            if (!Array.isArray(prompts)) throw new Error('prompts/list reply missing');
+            const promptNames = new Set(prompts.map((prompt) => prompt.name));
+            for (const prompt of PROMPTS) if (!promptNames.has(prompt.name)) throw new Error('prompt missing from prompts/list: ' + prompt.name);
+            console.log('MCP server returned ' + names.size + ' tools, ' + uris.size + ' resources, ' + promptNames.size + ' prompts');
           "

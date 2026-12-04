@@ -10,7 +10,8 @@
 |---|---|---|
 | Сервер запускается по stdio и отдаёт 24 инструмента, 2 ресурса, 4 prompt-шаблона | `node mcp-server/server.mjs < test/mcp-smoke.jsonl` | `ready (24 tools, 2 resources, 4 prompts)` |
 | Версия в `ServerInfo` берётся из `package.json` | `grep version package.json` | одна версия, без дубля в коде |
-| Пакет собирается без мусора | `npm pack --dry-run` | `files` в `package.json`; в архив не попадают `runs/`, `addons/`, `vault/` |
+| Пакет собирается без мусора | `npm pack --dry-run` (при закрытом npm-cache: `--cache ./.npm-cache`) | 103 файла, 221.6 kB; в архив не попадают `runs/`, `addons/`, `vault/` (замер 2026-12-04) |
+| Evals и новые docs попадают в архив | `npm pack --dry-run` | в списке есть `skills/*/evals/evals.json` и `docs/mcp-publishing.md` |
 | Бинарь `waf` объявлен | `node -e "console.log(require('./package.json').bin)"` | `{ "waf": "./pipeline/cli.mjs" }` |
 | Имя в npm свободно | `npm view wow-addon-factory version` | `E404` (проверено 2026-12-04) |
 

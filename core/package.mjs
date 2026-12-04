@@ -18,6 +18,11 @@ const DEFAULT_IGNORE = [
   "**/*.log",
 ];
 
+// Constructed in local time on purpose: fflate writes the DOS date/time from
+// the Date's LOCAL fields, so this instant yields 1980-01-01 00:00 in every
+// timezone and the zip bytes stay identical across machines.
+const FIXED_MTIME = new Date(1980, 0, 1, 0, 0, 0);
+
 export async function readPkgmeta(dir) {
   const file = path.join(dir, ".pkgmeta");
   try {
@@ -58,14 +63,16 @@ export async function packageAddon(dir, options = {}) {
   const cwd = path.resolve(dir);
   const { data: meta } = await readPkgmeta(cwd);
   const folderName = packageAs || resolvePackageAs(meta, path.basename(cwd));
-  const entries = await collectPackageFiles(cwd, { meta, packageAs: folderName });
+  const entries = (await collectPackageFiles(cwd, { meta, packageAs: folderName })).sort((a, b) =>
+    a.target < b.target ? -1 : a.target > b.target ? 1 : 0,
+  );
   if (!entries.length) throw new Error(`No files to package in ${cwd}`);
   const toc = entries.find((entry) => /\.toc$/i.test(entry.target) && !/_camelot\.toc$/i.test(entry.target));
   if (!toc) throw new Error(`Refusing to package ${cwd}: no main .toc file found`);
 
   const zipData = {};
   for (const entry of entries) {
-    zipData[entry.target] = new Uint8Array(await fs.readFile(entry.full));
+    zipData[entry.target] = [new Uint8Array(await fs.readFile(entry.full)), { mtime: FIXED_MTIME }];
   }
   const zipped = zipSync(zipData, { level: 9 });
   const safeVersion = (version || "dev").replace(/[^A-Za-z0-9._-]/g, "-");

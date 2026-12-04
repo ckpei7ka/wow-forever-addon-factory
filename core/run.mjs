@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { withLock } from "./lock.mjs";
 import { ensureDir, nowIso, readJsonIfExists, RUNS_DIR, slugify, writeJson } from "./util.mjs";
 
 export const STAGES = ["intake", "research", "analysis", "develop", "test", "version", "deploy", "verify", "document"];
@@ -76,31 +77,57 @@ export async function runPath(idOrSlug) {
 
 export async function loadRun(idOrSlug) {
   const dir = await runPath(idOrSlug);
+  return { run: await readRun(dir), dir };
+}
+
+async function readRun(dir) {
   const run = await readJsonIfExists(path.join(dir, "run.json"));
   if (!run) throw new Error(`run.json not found in ${dir}`);
-  // Runs created before a stage was added are migrated on read: the new stage
-  // starts as pending instead of crashing startStage/finishStage.
-  let changed = false;
-  if (!run.stages || typeof run.stages !== "object") {
-    run.stages = {};
-    changed = true;
-  }
+  // Runs created before a stage was added are migrated in memory; the next
+  // mutation persists the migration. Reading alone must not write, otherwise a
+  // concurrent reader could overwrite a writer's stage update.
+  migrateRun(run);
+  return run;
+}
+
+function migrateRun(run) {
+  if (!run.stages || typeof run.stages !== "object") run.stages = {};
   for (const stage of STAGES) {
     if (!run.stages[stage]) {
       run.stages[stage] = { status: "pending", attempts: 0, startedAt: null, finishedAt: null, artifact: null, gates: [], notes: "" };
-      changed = true;
     }
   }
-  if (!run.artifacts || typeof run.artifacts !== "object") {
-    run.artifacts = {};
-    changed = true;
-  }
-  if (!Array.isArray(run.events)) {
-    run.events = [];
-    changed = true;
-  }
-  if (changed) await saveRun(run, dir);
-  return { run, dir };
+  if (!run.artifacts || typeof run.artifacts !== "object") run.artifacts = {};
+  if (!Array.isArray(run.events)) run.events = [];
+  return run;
+}
+
+export function runLockPath(dir) {
+  return path.join(dir, "run.json.lock");
+}
+
+/**
+ * Read-modify-write one run under an exclusive file lock. Every code path that
+ * changes run.json must go through this function: two MCP calls editing the same
+ * run used to race on loadRun -> saveRun and silently drop events or gates.
+ *
+ * @template T
+ * @param {string} idOrSlug
+ * @param {(run: object) => T | Promise<T>} mutator
+ * @param {{timeoutMs?: number, staleMs?: number}} [options]
+ */
+export async function mutateRun(idOrSlug, mutator, options = {}) {
+  const dir = await runPath(idOrSlug);
+  return withLock(
+    runLockPath(dir),
+    async () => {
+      const run = await readRun(dir);
+      const result = await mutator(run);
+      await saveRun(run, dir);
+      return { run, dir, result };
+    },
+    { ...options, reason: `run:${idOrSlug}` },
+  );
 }
 
 export async function saveRun(run, dir) {
@@ -116,48 +143,50 @@ export async function addEvent(run, type, detail, data) {
 
 export async function startStage(idOrSlug, stage) {
   if (!STAGES.includes(stage)) throw new Error(`Unknown stage: ${stage}`);
-  const { run, dir } = await loadRun(idOrSlug);
-  const record = run.stages[stage];
-  if (record.status === "passed" || record.status === "skipped") {
-    return { run, dir, skipped: true, reason: `Stage ${stage} already ${record.status}` };
-  }
-  record.status = "in_progress";
-  record.attempts += 1;
-  record.startedAt = nowIso();
-  addEvent(run, "stage.started", `${stage} attempt ${record.attempts}`);
-  await saveRun(run, dir);
+  const { run, dir, result } = await mutateRun(idOrSlug, (run) => {
+    const record = run.stages[stage];
+    if (record.status === "passed" || record.status === "skipped") {
+      return { skipped: true, reason: `Stage ${stage} already ${record.status}` };
+    }
+    record.status = "in_progress";
+    record.attempts += 1;
+    record.startedAt = nowIso();
+    addEvent(run, "stage.started", `${stage} attempt ${record.attempts}`);
+    return { skipped: false };
+  });
+  if (result.skipped) return { run, dir, skipped: true, reason: result.reason };
   return { run, dir };
 }
 
 export async function finishStage(idOrSlug, stage, options = {}) {
-  const { run, dir } = await loadRun(idOrSlug);
-  const record = run.stages[stage];
-  if (!record) throw new Error(`Unknown stage: ${stage}`);
   const status = options.status ?? "passed";
   if (!["passed", "failed", "blocked", "skipped"].includes(status)) throw new Error(`Bad stage status: ${status}`);
-  record.status = status;
-  record.finishedAt = nowIso();
-  if (options.artifact !== undefined) {
-    record.artifact = options.artifact;
-    if (options.artifact) run.artifacts[stage] = options.artifact;
-  }
-  if (options.gates) record.gates = options.gates;
-  if (options.notes !== undefined) record.notes = options.notes;
-  if (status === "passed" || status === "skipped") {
-    const index = STAGES.indexOf(stage);
-    if (index === STAGES.length - 1) {
-      // The last stage may pass (document) while an earlier one is blocked or
-      // failed. Never let that overwrite a stopped pipeline with "done".
-      const incomplete = STAGES.some((item) => {
-        const itemStatus = run.stages[item]?.status;
-        return itemStatus !== "passed" && itemStatus !== "skipped";
-      });
-      run.status = incomplete ? "blocked" : "done";
+  const { run, dir } = await mutateRun(idOrSlug, (run) => {
+    const record = run.stages[stage];
+    if (!record) throw new Error(`Unknown stage: ${stage}`);
+    record.status = status;
+    record.finishedAt = nowIso();
+    if (options.artifact !== undefined) {
+      record.artifact = options.artifact;
+      if (options.artifact) run.artifacts[stage] = options.artifact;
     }
-  }
-  if (status === "failed" || status === "blocked") run.status = "blocked";
-  addEvent(run, `stage.${status}`, `${stage} ${status}`, options.gates ? { gates: options.gates } : undefined);
-  await saveRun(run, dir);
+    if (options.gates) record.gates = options.gates;
+    if (options.notes !== undefined) record.notes = options.notes;
+    if (status === "passed" || status === "skipped") {
+      const index = STAGES.indexOf(stage);
+      if (index === STAGES.length - 1) {
+        // The last stage may pass (document) while an earlier one is blocked or
+        // failed. Never let that overwrite a stopped pipeline with "done".
+        const incomplete = STAGES.some((item) => {
+          const itemStatus = run.stages[item]?.status;
+          return itemStatus !== "passed" && itemStatus !== "skipped";
+        });
+        run.status = incomplete ? "blocked" : "done";
+      }
+    }
+    if (status === "failed" || status === "blocked") run.status = "blocked";
+    addEvent(run, `stage.${status}`, `${stage} ${status}`, options.gates ? { gates: options.gates } : undefined);
+  });
   return { run, dir };
 }
 

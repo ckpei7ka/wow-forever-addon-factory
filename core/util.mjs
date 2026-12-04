@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -143,16 +144,34 @@ export async function readJsonIfExists(file) {
   }
 }
 
-export async function writeJson(file, value) {
+// A crash between truncate and write would leave a half-written run.json. Write
+// to a sibling temp file and rename it into place instead: readers either see
+// the old complete file or the new complete file, never a torn one.
+export async function writeFileAtomic(file, data) {
   await ensureDir(path.dirname(file));
-  await fs.writeFile(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  return file;
+  const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  await fs.writeFile(tmp, data, typeof data === "string" ? "utf8" : undefined);
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await fs.rename(tmp, file);
+        return file;
+      } catch (error) {
+        if (!["EPERM", "EACCES", "EBUSY"].includes(error.code) || attempt >= 4) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 15 * (attempt + 1)));
+      }
+    }
+  } finally {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
+export async function writeJson(file, value) {
+  return writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export async function writeText(file, value) {
-  await ensureDir(path.dirname(file));
-  await fs.writeFile(file, value, "utf8");
-  return file;
+  return writeFileAtomic(file, value);
 }
 
 export async function exists(file) {

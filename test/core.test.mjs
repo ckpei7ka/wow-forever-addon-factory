@@ -162,6 +162,16 @@ test("packaging produces a single-top-level Forever zip", async () => {
   assert.ok(entries.filter((entry) => entry.endsWith("/")).length === 0);
 });
 
+test("packaging is byte-reproducible across builds", async () => {
+  if (!(await fs.stat(DEMO).catch(() => null))) return;
+  const firstOut = await tempDir();
+  const secondOut = await tempDir();
+  const first = await packageAddon(DEMO, { outDir: firstOut, version: "1.0.0" });
+  const second = await packageAddon(DEMO, { outDir: secondOut, version: "1.0.0" });
+  assert.equal(first.sha256, second.sha256, "same inputs must produce the same SHA256");
+  assert.deepEqual(await fs.readFile(first.zipPath), await fs.readFile(second.zipPath));
+});
+
 test("analysis adopts a full Forever match and builds when nothing matches", () => {
   const requirement = normalizeRequirement({
     description: "Track daily quests",

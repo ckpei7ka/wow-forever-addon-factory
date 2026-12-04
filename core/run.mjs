@@ -52,7 +52,8 @@ export async function newRun(input) {
     },
     addon: {
       dir: input.addonDir ?? path.join("addons", name),
-      name,
+      name: input.addonName ?? name,
+      title: input.title ?? name,
       version: input.version ?? "0.1.0",
       repo: input.repo ?? null,
       curseProjectId: input.curseProjectId ?? null,

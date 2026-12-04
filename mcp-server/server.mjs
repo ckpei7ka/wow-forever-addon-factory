@@ -23,7 +23,7 @@ import { searchKnowledge } from "../core/knowledge.mjs";
 import { lintLuaDir, validateXmlDir } from "../core/lua.mjs";
 import { assertArguments } from "../core/mcp-validation.mjs";
 import { packageAddon } from "../core/package.mjs";
-import { finishStage, listRuns, loadRun, newRun, saveRun, STAGE_META, STAGES, summary } from "../core/run.mjs";
+import { finishStage, listRuns, loadRun, newRun, STAGE_META, STAGES, summary } from "../core/run.mjs";
 import { assertWritablePath } from "../core/safety.mjs";
 import { checkSkills } from "../core/skills.mjs";
 import { parseAddonDir } from "../core/toc.mjs";
@@ -588,17 +588,17 @@ export async function handle(name, args = {}) {
     const created = await newRun({
       name: asString(args.name, slug),
       slug,
+      title: asString(args.name, slug),
       description: args.description,
       goal: args.description,
       mustHave: Array.isArray(args.mustHave) ? args.mustHave : [],
       niceToHave: Array.isArray(args.niceToHave) ? args.niceToHave : [],
       addonDir: path.join("addons", addonName),
+      addonName,
       version: asString(args.version, "0.1.0"),
       curseProjectId: args.curseProjectId ?? null,
       repo: args.repo ?? null,
     });
-    created.run.addon.name = addonName;
-    await saveRun(created.run, created.dir);
     const gates = [
       { id: "name", ok: /^[A-Za-z][A-Za-z0-9_]*$/.test(addonName), detail: addonName },
       { id: "feature_spec", ok: String(created.run.featureSpec.description).length >= 10, detail: created.run.featureSpec.description },

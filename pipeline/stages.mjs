@@ -10,7 +10,7 @@ import { lintLuaDir, validateXmlDir } from "../core/lua.mjs";
 import { packageAddon, readPkgmeta } from "../core/package.mjs";
 import { writeDocumentation } from "../core/knowledge.mjs";
 import { researchExistingAddons, assessDuplicateRisk } from "../core/research.mjs";
-import { addEvent, finishStage, gate, loadRun, saveRun, startStage, writeArtifact } from "../core/run.mjs";
+import { addEvent, finishStage, gate, loadRun, mutateRun, startStage, writeArtifact } from "../core/run.mjs";
 import { scaffoldAddon } from "../core/scaffold.mjs";
 import { isSemver, parseAddonDir, parseTocText } from "../core/toc.mjs";
 import { ensureDir, exists, git, nowIso, relativeToRoot, run, slugify } from "../core/util.mjs";
@@ -217,7 +217,7 @@ export async function stageAnalysis(run, dir, flags = {}) {
         decision.primary?.foreverEvidence || "n/a",
       ),
     ];
-    current.decision = {
+    const decisionRecord = {
       value: decision.decision,
       primary: decision.primary?.name ?? null,
       primaryUrl: decision.primary?.url ?? null,
@@ -226,8 +226,10 @@ export async function stageAnalysis(run, dir, flags = {}) {
       duplicateRisk,
       override: decision.override,
     };
-    addEvent(current, "decision", decision.decision, { primary: decision.primary?.name ?? null });
-    await saveRun(current, currentDir);
+    await mutateRun(current.id, (latest) => {
+      latest.decision = decisionRecord;
+      addEvent(latest, "decision", decision.decision, { primary: decision.primary?.name ?? null });
+    });
     return {
       artifact: true,
       gates,
@@ -288,9 +290,10 @@ export async function stageDevelop(run, dir, flags = {}) {
     const validation = await parseAddonDir(target, { profile: "forever" });
     const lua = await lintLuaDir(target);
     const xml = await validateXmlDir(target);
-    current.addon.dir = relativeToRoot(target);
-    if (validation.meta?.version) current.addon.version = validation.meta.version;
-    await saveRun(current, currentDir);
+    await mutateRun(current.id, (latest) => {
+      latest.addon.dir = relativeToRoot(target);
+      if (validation.meta?.version) latest.addon.version = validation.meta.version;
+    });
     const payload = {
       dir: relativeToRoot(target),
       scaffold: scaffold?.files ?? null,
@@ -389,8 +392,9 @@ export async function stageVersion(run, dir, flags = {}) {
         tagResult = { ok: created.ok, tag, error: created.ok ? null : created.stderr };
       }
     }
-    current.addon.version = targetVersion;
-    await saveRun(current, currentDir);
+    await mutateRun(current.id, (latest) => {
+      latest.addon.version = targetVersion;
+    });
     const payload = {
       from: currentVersion,
       to: targetVersion,
@@ -493,10 +497,11 @@ export async function stageDeploy(run, dir, flags = {}) {
     }
 
     if (wagoId) deploy.wago = { id: wagoId, note: "Wago upload runs in the GitHub release workflow via WAGO_API_TOKEN" };
-    current.addon.repo = owner === "YOUR_GITHUB_NAME" ? current.addon.repo : `${owner}/${repo}`;
-    current.addon.curseProjectId = cfProject;
-    if (wagoId) current.addon.wagoId = wagoId;
-    await saveRun(current, currentDir);
+    await mutateRun(current.id, (latest) => {
+      if (owner !== "YOUR_GITHUB_NAME") latest.addon.repo = `${owner}/${repo}`;
+      latest.addon.curseProjectId = cfProject;
+      if (wagoId) latest.addon.wagoId = wagoId;
+    });
     await writeArtifact(currentDir, artifactName("deploy"), deploy);
 
     const githubOk = live ? Boolean(deploy.github?.ok) : Boolean(deploy.github?.ok || deploy.github?.dryRun);

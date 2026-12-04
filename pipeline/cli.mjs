@@ -7,7 +7,7 @@ import { formatScore, listEvalSuites, scoreSuite } from "../core/evals.mjs";
 import { searchKnowledge } from "../core/knowledge.mjs";
 import { researchExistingAddons } from "../core/research.mjs";
 import { FOREVER, FOREVER_RULES } from "../core/forever.mjs";
-import { emptyStages, finishStage, listRuns, loadRun, newRun, nextStage, saveRun, STAGES, summary } from "../core/run.mjs";
+import { emptyStages, finishStage, listRuns, loadRun, newRun, nextStage, STAGES, summary } from "../core/run.mjs";
 import { exists, loadEnv, ROOT, run, TEMPLATES_DIR } from "../core/util.mjs";
 import { checkSkills, installSkills, listSkills, validateSkills } from "../core/skills.mjs";
 import { parseArgs } from "./args.mjs";
@@ -61,6 +61,7 @@ async function commandInit(positionals, flags, lists) {
   const { run: created, dir } = await newRun({
     name,
     slug,
+    title: name,
     goal: flags.goal ?? flags.description ?? "",
     description: flags.description ?? flags.goal ?? "",
     mustHave,
@@ -73,9 +74,6 @@ async function commandInit(positionals, flags, lists) {
     repo: flags.repo ?? null,
     curseProjectId: flags["curse-id"] ?? null,
   });
-  created.addon.name = addonName;
-  created.addon.title = name;
-  await saveRun(created, dir);
   const gates = [
     { id: "name", ok: /^[A-Za-z][A-Za-z0-9_]*$/.test(addonName), detail: addonName },
     { id: "feature_spec", ok: String(created.featureSpec.description).length >= 10, detail: created.featureSpec.description },

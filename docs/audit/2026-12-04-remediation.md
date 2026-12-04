@@ -43,7 +43,7 @@ node pipeline/cli.mjs doctor               # есть skip для spawn-запр
 ## Честные ограничения этой итерации
 
 - Установка скиллов в `~/.dsh/skills` требует записи вне workspace: в песочнице `workspace-write` команда падает `EPERM`, поэтому она выполнялась с разовым `danger-full-access` и обоснованием. Без этого разрешения `waf skills check` будет показывать drift — это ожидаемое состояние, а не баг.
-- Полная матрица CI (windows/ubuntu × node 20/22) не проверена на GitHub — workflow обновлён, но прогона не было.
+- Полная матрица CI (windows/ubuntu × node 20/22) не проверена на GitHub — workflow обновлён, но прогона не было. → **Закрыто 2026-12-04:** push `64b011e` запустил CI, все четыре job (`windows-latest`/`ubuntu-latest` × Node 20/22) завершились `success` (run [47275363821](https://github.com/ckpei7ka/wow-forever-addon-factory/actions/runs/47275363821)).
 - `waf doctor` различает sandbox-отказ и отсутствие инструмента, но не проверяет `CURSEFORGE_API_KEY` в research-сценарии; отсутствие ключа по-прежнему блокирует research при `coverage: partial` (by design).
 - Отчёт [2026-12-04-diagnostic-and-roadmap.md](2026-12-04-diagnostic-and-roadmap.md) сохранён как историческое состояние «до», его числа (23 инструмента, 5,1/10) не переписываются.
 
@@ -74,9 +74,11 @@ node pipeline/cli.mjs doctor               # skills OK; auditor/CURSEFORGE_API_K
 node mcp-server/server.mjs < smoke         # "ready (24 tools, 2 resources, 4 prompts)"
 ```
 
+GitHub CI на `64b011e`: 4/4 success (windows/ubuntu × Node 20/22), run `47275363821`.
+
 ### Что осталось после 0.3.0
 
-1. **Публикация**: решить npm (снять `private`, `npm login`, `npm publish`) или собрать DSH-bundle; до этого git-install.
+1. **npm-публикация**: снять `private`, `npm login`, `npm publish` (или DSH-bundle). Git-выкладка при этом уже сделана: `main` = `30dc735`, теги `v0.1.0`–`v0.3.0` на remote.
 2. **Coverage**: отдельный CI-шаг (ubuntu, без sandbox-ограничения), не локальный гейт.
 3. **knowledge.mjs**: характеризационные тесты → разбиение.
 4. **Evals**: запись реальных ответов модели в CI, чтобы скоринг проверял не только схему, но и поведение.

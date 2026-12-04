@@ -22,7 +22,7 @@
 
 ### Documentation
 
-- New [docs/mcp-publishing.md](docs/mcp-publishing.md): what is ready, what blocks publishing (`private: true`, no npm auth, no `server.json`), the npm/registry path, the git-install path that works today, and the objective `npm view` check. The npm name was free on 2026-12-04 (`E404`); nothing was published.
+- New [docs/mcp-publishing.md](docs/mcp-publishing.md): what is already pushed, what blocks npm publishing (`private: true`, no npm auth, no `server.json`), the npm/registry path, the git-install path, the sandbox TLS workaround for `git push`, and the objective `npm view` check. Distribution: `main` (`64b011e`) and the annotated tags `v0.1.0`–`v0.3.0` were pushed to `ckpei7ka/wow-forever-addon-factory` on 2026-12-04 and verified through the API; the npm name was still free (`E404`) and nothing was published there.
 - [docs/agent-roles.md](docs/agent-roles.md) and [docs/model-routing.md](docs/model-routing.md) now state that routing is advisory and describe who actually spawns a role.
 - README documents the reliability guarantees, resources/prompts and `waf eval`, and drops the stale "no scoring harness" limitation.
 

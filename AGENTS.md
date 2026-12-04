@@ -73,7 +73,7 @@ MCP: сервер `mcp-server/server.mjs`, инструменты `mcp__wow_addo
 
 - `addon-auditor` — Python, 87 правил; ставится `pip install "addon-auditor[mcp]"` или `uv tool install`; при отсутствии используется fallback-аудит (`test.json.audit.mode = "fallback"`).
 - `luacheck` — advisory в CI, не гейт.
-- Git — нужен только для локального changelog/тега; GitHub-публикация идёт через Git Data API (HTTPS).
+- Git — нужен только для локального changelog/тега; GitHub-публикация идёт через Git Data API (HTTPS). Встроенный в песочницу `git` (niugit) собран только с schannel и падает на TLS к GitHub (`SEC_E_NO_CREDENTIALS`); для fetch/push берите системный `"/c/Program Files/Git/cmd/git.exe"` с `-c http.sslBackend=openssl` и разовым `http.extraHeader` (токен не пишется в конфиг) — см. [docs/mcp-publishing.md](docs/mcp-publishing.md#примечание-окружения-git-к-github-из-dsh-песочницы).
 
 В песочнице DSH `child_process.spawn` запрещён (`spawn EPERM`): не пытайся чинить это установкой git/uv; используй HTTPS-пути и fallback-аудит.
 
